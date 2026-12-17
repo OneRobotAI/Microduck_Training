@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="OneRobot">
+  <rect width="64" height="64" rx="15" fill="#00B4D8"/>
+  <path d="M23 24.5 32 16.5l9 8" fill="none" stroke="#FFFFFF" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M32 17v31" fill="none" stroke="#FFFFFF" stroke-width="6" stroke-linecap="round"/>
+  <circle cx="46" cy="43" r="5" fill="#E8F8FC"/>
+  <circle cx="46" cy="43" r="2" fill="#0096B7"/>
+</svg>
