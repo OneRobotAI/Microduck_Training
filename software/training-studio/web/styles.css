@@ -290,7 +290,8 @@ button .icon, a .icon { pointer-events: none; }
 }
 .brand { display: flex; align-items: center; gap: 10px; padding: 0 10px 18px; color: var(--ink); }
 .brand:hover { text-decoration: none; }
-.brand img { width: 26px; height: 26px; flex-shrink: 0; }
+.brand img, .access-modal > img { object-fit: cover; object-position: center; border-radius: 8px; }
+.brand img { width: 124px; height: 38px; flex-shrink: 0; }
 .brand > span { display: flex; align-items: baseline; gap: 8px; font-size: 15px; font-weight: 600; }
 .brand small { color: var(--muted); font-size: 12px; font-weight: 400; }
 .sidebar nav { display: grid; gap: 2px; }
