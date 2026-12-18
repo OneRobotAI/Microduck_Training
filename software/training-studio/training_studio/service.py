@@ -231,6 +231,82 @@ class StudioService:
         if self._active is not None:
             raise StudioError("已有任务占用训练资源；暂停任务仍占用资源。", 409)
 
+    def delete_checkpoint(self, run_id, payload):
+        if not isinstance(payload, dict) or set(payload) != {"checkpoint_id", "mode"}:
+            raise StudioError("请指定检查点和删除方式")
+        mode, cid = payload["mode"], payload["checkpoint_id"]
+        if mode not in ("hide", "restore", "purge") or not isinstance(cid, str):
+            raise StudioError("无效的模型操作")
+        with self._condition:
+            run = self._get(run_id)
+            if (run["kind"] != "train" or run["mode"] != self.mode or run_id == self._active
+                    or run["status"] not in TERMINAL or run.get("operation", {}).get("status") == "running"):
+                raise StudioError("请等待训练、评估或导出结束", 409)
+            root = self._run_dir(run_id)
+            if root.resolve() != root:
+                raise StudioError("实验目录异常", 409)
+            updated = copy.deepcopy(run)
+            cp = next((c for c in updated["checkpoints"] if c["id"] == cid), None)
+            if not cp:
+                raise StudioError("检查点不存在", 404)
+            if mode != "purge":
+                cp["warehouse_hidden"] = mode == "hide"
+                self._save(updated)
+                self._runs[run_id] = updated
+                return {"run": self._public(updated)}
+
+            if any(r.get("parent_id") == run_id and r.get("resume_checkpoint_id") == cid
+                   and r["status"] in ACTIVE for r in self._runs.values()):
+                raise StudioError("正在续训的实验依赖这个检查点", 409)
+            self._checkpoint(run, {"checkpoint_id": cid})
+            n = cp["iteration"]
+            demo = self.mode == "demo"
+            if type(n) is not int or n < 0 or cid != (f"demo-{n}" if demo else f"model-{n}"):
+                raise StudioError("检查点编号不匹配", 409)
+            if demo:
+                weight = root / "checkpoints" / f"demo_{n}.json"
+                actual = root / cp["relative_path"]
+            else:
+                weight = Path(run["engine_log_dir"]) / f"model_{n}.pt"
+                actual = Path(cp["engine_path"])
+                expected = self.training_root / "logs" / "rsl_rl" / experiment_for(run)
+                if weight.parent.parent != expected:
+                    raise StudioError("训练目录与实验不匹配", 409)
+            paths = [weight, root / "exports" / cid, root / "evaluations" / cid]
+            if (actual != weight or weight.name != cp["name"] or
+                    any(p.is_symlink() or p.resolve() != p for p in paths)):
+                raise StudioError("文件路径与检查点不匹配，已阻止删除", 409)
+            updated["checkpoints"].remove(cp)
+            updated["artifacts"] = [a for a in updated["artifacts"] if
+                                    not a.startswith((f"exports/{cid}/", f"evaluations/{cid}/"))
+                                    and a != cp.get("relative_path")]
+            if updated.get("operation", {}).get("checkpoint_id") == cid:
+                updated.pop("operation")
+            # Stage on each source filesystem so a failed metadata write can be rolled back.
+            staged = []
+            try:
+                for path in paths:
+                    if path.exists():
+                        temp = path.with_name(".deleting-" + uuid.uuid4().hex)
+                        path.rename(temp)
+                        staged.append((path, temp))
+                self._save(updated)
+            except OSError as exc:
+                for path, temp in reversed(staged):
+                    temp.rename(path)
+                raise StudioError("删除失败，请检查文件权限", 409) from exc
+            self._runs[run_id] = updated
+            result = {"run": self._public(updated)}
+            for _, temp in staged:
+                try:
+                    if temp.is_dir():
+                        shutil.rmtree(temp)
+                    else:
+                        temp.unlink()
+                except OSError:
+                    result["warning"] = "模型已移除，但部分临时文件未能清理"
+            return result
+
     def delete_runs(self, payload):
         if not isinstance(payload, dict) or set(payload) != {"ids", "mode"}:
             raise StudioError("请指定实验和删除方式")

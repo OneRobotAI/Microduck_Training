@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>自定义动作训练指南 · OneRobot</title>
+  <title>教鸭子新动作 · OneRobot</title>
   <link rel="icon" href="/brand-icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/guide.css">
@@ -17,7 +17,7 @@
   <div class="guide-layout">
     <aside class="guide-index"><nav aria-label="指南目录"><b>自定义动作</b><div class="toc">
 <ul>
-<li><a href="#_1">动作实验室：从第一个动作开始</a><ul>
+<li><a href="#_1">教鸭子新动作</a><ul>
 <li><a href="#1">1. 零基础先这样玩</a><ul>
 <li><a href="#v8">已训练好的模型与官方 V8</a></li>
 <li><a href="#_2">训练时看哪些数据</a></li>
@@ -35,10 +35,10 @@
 </ul>
 </div>
 </nav><a class="guide-source" href="/custom-actions.md" download>下载 Markdown 文档 ↓</a></aside>
-    <main id="guide-content" class="guide-content"><div class="guide-kicker">MICRODUCK / 从想法到动作</div><h1 id="_1">动作实验室：从第一个动作开始</h1>
+    <main id="guide-content" class="guide-content"><div class="guide-kicker">MICRODUCK / 从想法到动作</div><h1 id="_1">教鸭子新动作</h1>
 <p>适用：HD1910 Microduck · 2026-10-23</p>
 <h2 id="1">1. 零基础先这样玩</h2>
-<p>从左侧导航或训练台首页进入「动作实验室」。这是独立的动作配方库：可以搜索、按分类筛选、查看预览或文字说明。选择「单脚平衡」后使用这个配方，先用推荐目标：<strong>左脚支撑、另一只脚抬高 1 厘米、保持 3 秒</strong>。左右以机器人自身为准。</p>
+<p>从左侧导航或训练首页进入「探索动作」。这是独立的动作配方库：可以搜索、按分类筛选、查看预览或文字说明。选择「单脚平衡」后使用这个配方，先用推荐目标：<strong>左脚支撑、另一只脚抬高 1 厘米、保持 3 秒</strong>。左右以机器人自身为准。</p>
 <ol>
 <li><strong>选一个动作目标。</strong> 调整支撑脚、抬脚高度和保持时间。三维图帮助理解目标，不是物理仿真或训练结果。</li>
 <li><strong>点「开始短试跑」。</strong> 使用 64 个环境、5 轮，确认环境、训练和保存正常工作。几轮试跑通常学不会这个动作。</li>
@@ -48,7 +48,7 @@
 </ol>
 <p>没有检查点评估视频时，转动三维小鸭不能判断它是否已经学会。演示模式使用合成数据，只用于熟悉页面；练动作需要真实 GPU 模式。</p>
 <h3 id="v8">已训练好的模型与官方 V8</h3>
-<p>动作实验室的「预训练模型」页签收录官方 V8 策略集合和 kissqy V167 发布的 HD1910 模型。可以按来源、动作类型或关键词查找，查看版本、硬件、检查点编号、获取地址和许可。部分 kissqy 权重在其完整发布包内，详情列出包内位置。</p>
+<p>「探索动作」的「预训练模型」页签收录官方 V8 策略集合和 kissqy V167 发布的 HD1910 模型。可以按来源、动作类型或关键词查找，查看版本、硬件、检查点编号、获取地址和许可。部分 kissqy 权重在其完整发布包内，详情列出包内位置。</p>
 <p><strong>官方策略集合已到 V8，但本训练台新建实验仍从零训练，不会自动载入 V8。</strong> 官方 V8 清单适配 XL330；kissqy 自训版本适配 HD1910，这两类权重不能仅凭名称或相同输入维度互换。V8 默认 VelStand 包含行走、零速站立和倒地恢复，集合中还保留早期独立行走/站立模型。<a href="https://huggingface.co/pollen-robotics/microduck-policies/blob/665ae4eb20bfe13bca1ef4ea6d4bb6b4a096e448/manifest.json">官方 V8 清单</a></p>
 <p>「获取 ONNX」打开发布者的权重文件；「查看发布包」打开原始包页面，不会自动安装或修改机器人。当前目录尚未提供外部模型的本地仿真评估或续训。ONNX 用于推理，没有完整 PPO 训练状态；继续训练需要兼容的 PT 检查点、配置与归一化等数据，不能把 ONNX 当作同一个文件上传。</p>
 <h3 id="_2">训练时看哪些数据</h3>
@@ -119,7 +119,7 @@
 <p>暂停会保留进程和显存。关闭浏览器不会结束训练；暂停也不会自动关闭云电脑或停止平台计费。停止后可以从已保存的检查点继续。</p>
 <h2 id="4">4. 想玩更多奇怪动作怎么办</h2>
 <p><strong>不需要先学会写代码，也不必先用 AI。</strong> 已接入的动作可以直接选模板、改参数、运行和看回放。完全新的动作需要先把任务规则接入引擎；现阶段不能输入一句话就自动训练任意动作。</p>
-<p>动作实验室的后续方向是社区共建的<strong>动作配方库</strong>：作者写好动作目标、训练规则和验证方法，经过审核后收录；其他用户选择配方并调整参数，就能自己训练。目前提供三个内置训练配方和二十个上游预训练模型条目。模型通过原发布方获取；社区网页投稿和自动安装还未实现。</p>
+<p>「探索动作」的后续方向是社区共建的<strong>动作配方库</strong>：作者写好动作目标、训练规则和验证方法，经过审核后收录；其他用户选择配方并调整参数，就能自己训练。目前提供三个内置训练配方和二十个上游预训练模型条目。模型通过原发布方获取；社区网页投稿和自动安装还未实现。</p>
 <table>
 <thead>
 <tr>
@@ -130,7 +130,7 @@
 <tbody>
 <tr>
 <td>左脚站、右脚站，改变高度和时间</td>
-<td>动作实验室的单脚平衡</td>
+<td>「探索动作」的单脚平衡</td>
 </tr>
 <tr>
 <td>平地行走、适应起伏地形</td>

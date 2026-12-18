@@ -242,3 +242,13 @@ test('checkpoint ranking uses complete windows and favors stable rewards and lon
   run.metrics.shift();
   assert.equal(pick(),null);
 });
+
+test('model warehouse groups by experiment, deduplicates labels and retains stopped checkpoints',()=>{
+  const cp={id:'model-1',iteration:1,export_url:'/download'};
+  const run={id:'a',kind:'train',mode:'real',status:'completed',checkpoints:[cp]};
+  const groups=state.modelGroups([run,{...run,id:'b',status:'stopped',checkpoints:[{id:cp.id}]},{...run,kind:'smoke'}],new Set(['a/model-1']));
+  assert.equal(groups.length,2);
+  assert.equal(groups[0].items.length,1);
+  assert.deepEqual(groups[0].items[0].tags,['已导出','最终模型','我的收藏']);
+  assert.deepEqual(groups[1].items[0].tags,[]);
+});

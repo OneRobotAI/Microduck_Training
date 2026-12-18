@@ -182,3 +182,19 @@ export function recommendCheckpoint(run) {
   candidates.sort((a,b) => b.score-a.score || b.reward-a.reward || b.checkpoint.iteration-a.checkpoint.iteration);
   return {...candidates[0], count:candidates.length};
 }
+
+export function modelGroups(runs, favorites) {
+  return runs.filter(r=>r.kind==='train' && r.checkpoints?.length).map(run=>{
+    const best=recommendCheckpoint(run)?.checkpoint;
+    const final=run.status==='completed'?run.checkpoints.at(-1):null;
+    const items=run.checkpoints.map(cp=>{
+      const key=run.id+'/'+cp.id, tags=[];
+      if(cp===best) tags.push('推荐模型');
+      if(cp.export_url) tags.push('已导出');
+      if(cp===final) tags.push('最终模型');
+      if(favorites.has(key)) tags.push('我的收藏');
+      return {run,cp,key,tags};
+    }).reverse();
+    return {run,items};
+  });
+}

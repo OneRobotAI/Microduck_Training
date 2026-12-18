@@ -1,6 +1,6 @@
 import {html,useState,useEffect,useRef} from '/shared/vendor/preact-htm.module.js';
 import {Icon,Badge,Status,Empty,Stat,Chart,DuckStage,RunTable} from './ui.js';
-import {recommendCheckpoint,runActions,actionPayload,formatNumber,elapsed,dateText,statusText,CONFIG_FIELDS,comparisonCandidates,recipeTitle,skillSummary,runDraft,metersToCm,defaultsFor,hasMatchingSmoke} from './state.js';
+import {modelGroups,recommendCheckpoint,runActions,actionPayload,formatNumber,elapsed,dateText,statusText,CONFIG_FIELDS,comparisonCandidates,recipeTitle,skillSummary,runDraft,metersToCm,defaultsFor,hasMatchingSmoke} from './state.js';
 import {request,download} from './client.js';
 import {ActionLabEntry,SkillSummary,EvaluationSummary} from './skillform.js';
 import {ResourcePanel} from './resources.js';
@@ -46,17 +46,107 @@ export function Experiments({state,onSelect,onNew,onCompare,onDeleted}) {
     <footer><button class="btn" disabled=${busy} onClick=${()=>dialog.current.close()}>取消</button>
       <button class="btn delete-confirm" disabled=${busy} onClick=${remove}>${busy?'删除中…':mode==='purge'?'确认彻底删除':'确认删除记录'}</button></footer>
   </dialog>`;
-  return html`<div class="page-enter"><div class="page-heading"><div><h1>我的实验<span class="title-dot">.</span></h1><p>每一次尝试，都有参数、曲线和模型记录。</p></div><button class="btn primary" onClick=${()=>onNew()}><${Icon} name="plus"/>新建训练</button></div><div class="stat-grid three"><${Stat} label="全部实验" value=${state.runs.length} icon="flask"/><${Stat} label="正在运行" value=${state.runs.filter(r=>['running','starting','paused'].includes(r.status)).length} icon="play"/><${Stat} label="已完成" value=${state.runs.filter(r=>r.status==='completed').length} icon="check"/></div><section class="panel"><div class="panel-head experiments-toolbar"><div class="segmented"><button class=${filter==='all'?'active':''} onClick=${()=>setFilter('all')}>全部</button><button class=${filter==='train'?'active':''} onClick=${()=>setFilter('train')}>正式训练</button><button class=${filter==='smoke'?'active':''} onClick=${()=>setFilter('smoke')}>短试跑</button></div><input class="search-input" type="search" placeholder="搜索实验名称" aria-label="搜索实验" value=${search} onInput=${e=>setSearch(e.target.value)}/></div>${runs.length?html`${chosen.length>0&&html`<button class="btn delete-batch" onClick=${()=>openDelete(chosen)}>删除选中实验（${chosen.length}）</button>`}<${RunTable} runs=${runs} onSelect=${onSelect} management=${management}/>`:html`<${Empty} title=${search?'没有找到这个实验':'还没有训练记录'}>从短试跑开始，记录你的第一次尝试。<//>`}</section>${confirmation}${state.runs.filter(r=>r.kind==='train').length>1&&html`<button class="btn compare-entry" onClick=${()=>onCompare(state.runs.find(r=>r.kind==='train'))}><${Icon} name="compare"/>选择两个实验进行比较</button>`}</div>`;
+  return html`<div class="page-enter"><div class="page-heading"><div><h1>训练记录<span class="title-dot">.</span></h1><p>每一次尝试，都有参数、曲线和模型记录。</p></div><button class="btn primary" onClick=${()=>onNew()}><${Icon} name="plus"/>新建训练</button></div><div class="stat-grid three"><${Stat} label="全部实验" value=${state.runs.length} icon="flask"/><${Stat} label="正在运行" value=${state.runs.filter(r=>['running','starting','paused'].includes(r.status)).length} icon="play"/><${Stat} label="已完成" value=${state.runs.filter(r=>r.status==='completed').length} icon="check"/></div><section class="panel"><div class="panel-head experiments-toolbar"><div class="segmented"><button class=${filter==='all'?'active':''} onClick=${()=>setFilter('all')}>全部</button><button class=${filter==='train'?'active':''} onClick=${()=>setFilter('train')}>正式训练</button><button class=${filter==='smoke'?'active':''} onClick=${()=>setFilter('smoke')}>短试跑</button></div><input class="search-input" type="search" placeholder="搜索实验名称" aria-label="搜索实验" value=${search} onInput=${e=>setSearch(e.target.value)}/></div>${runs.length?html`${chosen.length>0&&html`<button class="btn delete-batch" onClick=${()=>openDelete(chosen)}>删除选中实验（${chosen.length}）</button>`}<${RunTable} runs=${runs} onSelect=${onSelect} management=${management}/>`:html`<${Empty} title=${search?'没有找到这个实验':'还没有训练记录'}>从短试跑开始，记录你的第一次尝试。<//>`}</section>${confirmation}${state.runs.filter(r=>r.kind==='train').length>1&&html`<button class="btn compare-entry" onClick=${()=>onCompare(state.runs.find(r=>r.kind==='train'))}><${Icon} name="compare"/>选择两个实验进行比较</button>`}</div>`;
 }
 
-export function Models({state,onSelect,onNew}) {
-  const models=state.runs.filter(r=>r.kind!=='smoke').flatMap(r=>(r.checkpoints||[]).map(c=>({...c,run:r}))).reverse();
-  return html`<div class="page-enter"><div class="page-heading"><div><h1>模型与成果<span class="title-dot">.</span></h1><p>找到一次练习的成果，再决定继续训练、评估或导出。</p></div><${Badge}>${models.length} 个检查点<//></div>${!models.length?html`<section class="panel"><${Empty} icon="box" title="这里将收藏小鸭子的进步" action=${html`<button class="btn primary" onClick=${()=>onNew()}>开始一次训练<${Icon} name="arrow"/></button>`}>正式训练保存检查点后，可以在这里找到它们。<//></section>`:html`<div class="model-grid">${models.map(c=>html`<article class="panel model-card"><div class="model-cover"><${Icon} name="box" size=${48}/><span class="model-cover-step">${formatNumber(c.iteration,0)}<small>ITERATIONS</small></span><${Badge} tone=${c.run.mode==='demo'?'amber':'neutral'}>${c.run.mode==='demo'?'演示记录':'仿真模型'}<//></div><div class="model-card-content"><h3>${c.run.name}</h3><p>第 ${c.iteration} 轮 · ${recipeTitle(c.run,state.recipes)}</p>${c.run.skill&&html`<p class="model-skill-summary">${skillSummary(c.run.skill)}</p>`}<div class="model-evidence"><span><${Icon} name=${c.video_url?'check':'clock'} size=${14}/>${c.video_url?(c.run.mode==='demo'?'有演示回放':'已有评估回放'):'尚未评估'}</span><span>真机验证未记录</span></div><button class="btn full" onClick=${()=>onSelect(c.run.id)}>查看实验与成果<${Icon} name="arrow" size=${15}/></button></div></article>`)}</div>`}</div>`;
+const favoritesKey='microduck.model-favorites.v1';
+function loadFavorites(){
+  try {
+    const ids=JSON.parse(localStorage.getItem(favoritesKey)||'[]');
+    return new Set(Array.isArray(ids)?ids:[]);
+  } catch {return new Set();}
+}
+
+export function Models({state,onNew,onModelChange}) {
+  const dialog=useRef(null);
+  const [target,setTarget]=useState(null),[mode,setMode]=useState('hide');
+  const [busy,setBusy]=useState(false),[error,setError]=useState('');
+  const [favorites,setFavorites]=useState(loadFavorites),[filter,setFilter]=useState('精选');
+  const [storageError,setStorageError]=useState(false);
+  const source=modelGroups(state.runs,favorites);
+  const hidden=source.flatMap(g=>g.items.filter(m=>m.cp.warehouse_hidden));
+  const groups=source.map(g=>({...g,items:g.items.filter(m=>!m.cp.warehouse_hidden)})).filter(g=>g.items.length);
+  const all=groups.flatMap(g=>g.items), featured=all.filter(m=>m.tags.length);
+  const visible=filter==='精选'?featured:featured.filter(m=>m.tags.includes(filter));
+  const toggle=key=>{
+    const next=new Set(favorites);
+    if(next.has(key))next.delete(key);else next.add(key);
+    setFavorites(next);
+    try {localStorage.setItem(favoritesKey,JSON.stringify([...next]));setStorageError(false);}
+    catch {setStorageError(true);}
+  };
+  const favorite=({key,cp,run})=>html`<button class="icon-button favorite-model" aria-pressed=${favorites.has(key)}
+    aria-label=${'收藏 '+run.name+' '+cp.name} title=${favorites.has(key)?'取消收藏':'收藏模型'} onClick=${()=>toggle(key)}>
+    <${Icon} name="heart" size=${19}/></button>`;
+  const locked=m=>state.active_run_id===m.run.id||m.run.operation?.status==='running'||
+    !['completed','stopped','failed','interrupted'].includes(m.run.status);
+  const removeButton=m=>html`<button class="icon-button remove-model" disabled=${busy||locked(m)}
+    title=${locked(m)?'请等待实验操作结束':'删除模型'} aria-label=${'删除 '+m.run.name+' '+m.cp.name}
+    onClick=${()=>{setTarget(m);setMode('hide');setError('');dialog.current.showModal();}}>
+    <${Icon} name="trash" size=${17}/></button>`;
+  const changeModel=async(m,action)=>{
+    setBusy(true);setError('');if(action==='restore')setTarget(null);
+    try {
+      const {run,warning}=await request('/api/runs/'+m.run.id+'/checkpoint/delete',
+        {method:'POST',body:{checkpoint_id:m.cp.id,mode:action}});
+      if(action==='purge'&&favorites.has(m.key))toggle(m.key);
+      if(action==='restore')setFilter('精选');
+      dialog.current.close();setTarget(null);
+      onModelChange(run,{hide:'已从模型仓库移除，可在下方恢复',restore:'模型已恢复到全部检查点',purge:'已彻底删除该模型及其文件'}[action],warning);
+    } catch(e){setError(e.message);}
+    finally{setBusy(false);}
+  };
+  const confirmation=html`<dialog ref=${dialog} class="delete-dialog" aria-labelledby="delete-model-title"
+    onCancel=${e=>{if(busy)e.preventDefault();}}>
+    <h2 id="delete-model-title">删除模型？</h2>
+    <p>${target?.run.name} · ${target?.run.id}</p><b>${target?.cp.name}</b>
+    <label><input type="radio" name="model-mode" checked=${mode==='hide'} disabled=${busy} onChange=${()=>setMode('hide')}/>仅从仓库移除，保留文件和训练记录，可恢复</label>
+    <label><input type="radio" name="model-mode" checked=${mode==='purge'} disabled=${busy} onChange=${()=>setMode('purge')}/>彻底删除该检查点、回放和导出包</label>
+    ${mode==='purge'&&html`<strong>此操作无法撤销。不能再从这个检查点续训，已下载的副本不受影响。</strong>`}
+    ${error&&target&&html`<p role="alert">${error}</p>`}
+    <footer><button class="btn" disabled=${busy} onClick=${()=>dialog.current.close()}>取消</button>
+      <button class="btn delete-confirm" disabled=${busy||!target} onClick=${()=>changeModel(target,mode)}>${busy?'处理中…':mode==='purge'?'确认彻底删除':'确认移除'}</button></footer>
+  </dialog>`;
+  const link=({key})=>'#/runs/'+key;
+  return html`<div class="page-enter">
+    <div class="page-heading"><div><h1>模型仓库<span class="title-dot">.</span></h1>
+      <p>精选推荐、已导出、训练完成时保存的模型和你的收藏。收藏仅保存在当前浏览器。</p></div>
+      <${Badge}>${featured.length} 个精选 · ${all.length} 个检查点<//></div>
+    ${storageError&&html`<p role="alert">浏览器无法保存收藏，离开本页后更改可能丢失。</p>`}
+    ${confirmation}
+    ${hidden.length>0&&html`<details class="panel model-archive removed-models"><summary>已移除 · ${hidden.length}</summary>
+      ${error&&!target&&html`<p role="alert">${error}</p>`}
+      ${hidden.map(m=>html`<div class="archive-row" key=${m.key}><span>${m.run.name} · ${m.cp.name}</span>
+        <button class="btn small" disabled=${busy||locked(m)} onClick=${()=>changeModel(m,'restore')}>恢复</button></div>`)}
+    </details>`}
+    ${!all.length&&hidden.length?html`<p class="panel model-none">仓库中暂无模型，展开「已移除」可以恢复。</p>`:!all.length?html`<section class="panel"><${Empty} icon="box" title="这里将收藏小鸭子的进步" action=${html`<button class="btn primary" onClick=${()=>onNew()}>开始一次训练<${Icon} name="arrow"/></button>`}>正式训练保存检查点后，可以在这里找到它们。<//></section>`:html`
+      <div class="model-filters" role="group" aria-label="筛选模型">
+        ${['精选','推荐模型','已导出','最终模型','我的收藏'].map(tag=>html`<button class="btn small" aria-pressed=${filter===tag} onClick=${()=>setFilter(tag)}>${tag} · ${tag==='精选'?featured.length:featured.filter(m=>m.tags.includes(tag)).length}</button>`)}
+      </div>
+      ${!visible.length&&html`<p class="panel model-none">暂无符合条件的模型。展开下方的全部检查点，点击爱心即可收藏。</p>`}
+      <div class="model-grid">${visible.map(m=>html`<article key=${m.key} class="panel model-card">
+        <div class="model-cover"><${Icon} name="box" size=${38}/><span class="model-cover-step">${formatNumber(m.cp.iteration,0)}<small>训练轮次</small></span>${favorite(m)}${removeButton(m)}</div>
+        <div class="model-card-content">
+          <div class="model-tags">${m.tags.map(tag=>html`<${Badge} tone=${tag==='推荐模型'?'amber':'neutral'}>${tag}<//>`)}</div>
+          <h3>${m.run.name}</h3><p>${recipeTitle(m.run,state.recipes)} · ${m.run.mode==='demo'?'演示记录':m.cp.name}</p>
+          ${m.run.skill&&html`<p class="model-skill-summary">${skillSummary(m.run.skill)}</p>`}
+          <div class="model-evidence"><span>${m.cp.video_url?(m.run.mode==='demo'?'有演示回放':'已有评估回放'):'尚未评估'} · 真机验证未记录</span></div>
+          <a class="btn full" href=${link(m)}>查看检查点 <${Icon} name="arrow" size=${15}/></a>
+        </div></article>`)}</div>
+      <details class="panel model-archive"><summary>全部检查点 · ${all.length}</summary>
+        ${groups.map(g=>html`<details key=${g.run.id}><summary>${g.run.name} · ${g.items.length} 个 <${Status} run=${g.run}/></summary>
+          ${g.items.map(m=>html`<div class="archive-row" key=${m.key}>
+            <a href=${link(m)}>第 ${formatNumber(m.cp.iteration,0)} 轮 · ${m.cp.name}</a>
+            <small>${m.tags.join(' · ')}</small>${favorite(m)}${removeButton(m)}
+          </div>`)}
+        </details>`)}
+      </details>`}
+  </div>`;
 }
 
 export function Environment({state,onRefresh,busy}) {
   const env=state.environment||{},gpu=env.gpu;
-  return html`<div class="page-enter"><div class="page-heading"><div><h1>计算环境<span class="title-dot">.</span></h1><p>训练在这里运行，浏览器负责查看和控制。</p></div><button class="btn" onClick=${onRefresh} disabled=${busy}><${Icon} name="refresh"/>重新检测</button></div><div class="environment-grid"><section class="panel environment-main"><div class="environment-hero"><span class="environment-icon"><${Icon} name="chip" size=${35}/></span><div><${Badge} tone=${state.mode==='demo'?'amber':env.ready?'green':'red'}>${state.mode==='demo'?'演示环境':env.ready?'训练环境就绪':'需要准备训练环境'}<//><h2>${state.mode==='demo'?'先把流程走一遍':typeof gpu==='string'?gpu:gpu?.name||'Linux GPU 训练环境'}</h2><p>${state.mode==='demo'?'无需显卡，体验任务创建、暂停、继续和导出。':'使用现有 HD1910 训练工程与冻结依赖。'}</p></div></div><div class="environment-checks">${(env.checks||[]).map(c=>html`<div><span class=${'check-icon '+(c.ok?'ok':'not-ok')}><${Icon} name=${c.ok?'check':'info'} size=${17}/></span><span><b>${c.name}</b><small>${c.detail}</small></span><${Badge} tone=${c.ok?'green':'neutral'}>${c.ok?'已就绪':'待准备'}<//></div>`)}</div><dl class="environment-meta"><div><dt>训练工程</dt><dd>${env.training_root||'../training'}</dd></div><div><dt>暂停能力</dt><dd>${env.pause_supported?'支持暂停与继续':'当前环境不支持原地暂停'}</dd></div></dl></section><aside class="panel environment-help"><h2>在你的云电脑上运行</h2><p>将仓库下载到已准备好的 Linux GPU 环境，先安装训练依赖，再启动训练台。</p><pre>${['cd software/training','uv sync --frozen --python 3.12','cd ../training-studio','../training/.venv/bin/python run.py'].join(String.fromCharCode(10))}</pre><p>通过 SSH 转发端口后，在本机浏览器打开训练台：</p><pre>ssh -L 8093:127.0.0.1:8093 用户@云电脑</pre><a class="btn full" href="https://github.com/fanhao375/microduck-replica" target="_blank" rel="noopener noreferrer"><${Icon} name="file"/>项目与训练说明</a><div class="notice compact amber"><${Icon} name="info" size=${16}/><span>暂停训练不会释放显存，也不会自动关闭云电脑或停止平台计费。</span></div></aside></div></div>`;
+  return html`<div class="page-enter"><div class="page-heading"><div><h1>运行环境<span class="title-dot">.</span></h1><p>训练在这里运行，浏览器负责查看和控制。</p></div><button class="btn" onClick=${onRefresh} disabled=${busy}><${Icon} name="refresh"/>重新检测</button></div><div class="environment-grid"><section class="panel environment-main"><div class="environment-hero"><span class="environment-icon"><${Icon} name="chip" size=${35}/></span><div><${Badge} tone=${state.mode==='demo'?'amber':env.ready?'green':'red'}>${state.mode==='demo'?'演示环境':env.ready?'训练环境就绪':'需要准备训练环境'}<//><h2>${state.mode==='demo'?'先把流程走一遍':typeof gpu==='string'?gpu:gpu?.name||'Linux GPU 训练环境'}</h2><p>${state.mode==='demo'?'无需显卡，体验任务创建、暂停、继续和导出。':'使用现有 HD1910 训练工程与冻结依赖。'}</p></div></div><div class="environment-checks">${(env.checks||[]).map(c=>html`<div><span class=${'check-icon '+(c.ok?'ok':'not-ok')}><${Icon} name=${c.ok?'check':'info'} size=${17}/></span><span><b>${c.name}</b><small>${c.detail}</small></span><${Badge} tone=${c.ok?'green':'neutral'}>${c.ok?'已就绪':'待准备'}<//></div>`)}</div><dl class="environment-meta"><div><dt>训练工程</dt><dd>${env.training_root||'../training'}</dd></div><div><dt>暂停能力</dt><dd>${env.pause_supported?'支持暂停与继续':'当前环境不支持原地暂停'}</dd></div></dl></section><aside class="panel environment-help" id="usage-guide" tabindex="-1" aria-label="使用指南"><h2>使用指南 · 云电脑配置</h2><p>将仓库下载到已准备好的 Linux GPU 环境，先安装训练依赖，再启动训练台。</p><pre>${['cd software/training','uv sync --frozen --python 3.12','cd ../training-studio','../training/.venv/bin/python run.py'].join(String.fromCharCode(10))}</pre><p>通过 SSH 转发端口后，在本机浏览器打开训练台：</p><pre>ssh -L 8093:127.0.0.1:8093 用户@云电脑</pre><a class="btn full" href="https://github.com/fanhao375/microduck-replica" target="_blank" rel="noopener noreferrer"><${Icon} name="file"/>项目与训练说明</a><div class="notice compact amber"><${Icon} name="info" size=${16}/><span>暂停训练不会释放显存，也不会自动关闭云电脑或停止平台计费。</span></div></aside></div></div>`;
 }
 
 export function Compare({state,initial,onClose}) {
@@ -71,9 +161,9 @@ export function Compare({state,initial,onClose}) {
 
 export function Overview({state,onNew,onSelect,onEnvironment,onActions}) {
   const runs=state.runs||[],first=state.recipes?.[0],smoke=hasMatchingSmoke(runs,first?.id,state.mode,defaultsFor(first));
-  return html`<div class="page-enter"><div class="page-heading"><div><h1>训练工作台</h1><p>设置练习目标，观察训练，保存并评估模型。</p></div><button class="btn primary" onClick=${()=>onNew()}><${Icon} name="plus"/>新建训练</button></div>
+  return html`<div class="page-enter"><div class="page-heading"><div><h1>训练首页</h1><p>设置练习目标，观察训练，保存并评估模型。</p></div><button class="btn primary" onClick=${()=>onNew()}><${Icon} name="plus"/>新建训练</button></div>
     <div class="welcome-grid"><section class="panel welcome-stage"><div class="panel-head"><div><h2>Microduck <span class="muted">HD1910</span></h2></div><${Badge}>M6 仿真基线<//></div><${DuckStage} demo=${state.mode==='demo'}/><div class="stage-footer"><span><span class="green-dot"/>本地 CAD 资源 · 支持拖动旋转</span><span>模型外观示意</span></div></section>
-    <section class="panel getting-started"><h2>开始第一次训练</h2><p class="intro-copy">推荐配方已经准备好，先检查环境，再开始学习基础步态。</p><div class="onboard-steps"><div class=${state.environment?.ready?'done':''}><span class="step-number">${state.environment?.ready?html`<${Icon} name="check" size=${15}/>`:'1'}</span><span><b>准备计算环境</b><small>${state.mode==='demo'?'演示环境已就绪':state.environment?.ready?'训练环境已就绪':'检查 Linux、GPU 和训练依赖'}</small></span><button class="icon-button" aria-label="查看计算环境" onClick=${onEnvironment}><${Icon} name="chevron" size=${15}/></button></div><div class=${smoke?'done':''}><span class="step-number">${smoke?html`<${Icon} name="check" size=${15}/>`:'2'}</span><span><b>完成一次短试跑</b><small>64 个环境 · 5 轮，只检查链路</small></span></div><div><span class="step-number">3</span><span><b>训练，观察，再比较</b><small>从保存的模型中找到进步</small></span></div></div><button class="btn primary full" onClick=${()=>onNew({kind:smoke?'train':'smoke'})}>${smoke?'开始正式训练':'开始第一次短试跑'}<${Icon} name="arrow" size=${17}/></button><p class="tiny muted center">训练时不需要保持机器人在线</p></section></div>
+    <section class="panel getting-started"><h2>开始第一次训练</h2><p class="intro-copy">推荐配方已经准备好，先检查环境，再开始学习基础步态。</p><div class="onboard-steps"><div class=${state.environment?.ready?'done':''}><span class="step-number">${state.environment?.ready?html`<${Icon} name="check" size=${15}/>`:'1'}</span><span><b>准备运行环境</b><small>${state.mode==='demo'?'演示环境已就绪':state.environment?.ready?'训练环境已就绪':'检查 Linux、GPU 和训练依赖'}</small></span><button class="icon-button" aria-label="查看运行环境" onClick=${onEnvironment}><${Icon} name="chevron" size=${15}/></button></div><div class=${smoke?'done':''}><span class="step-number">${smoke?html`<${Icon} name="check" size=${15}/>`:'2'}</span><span><b>完成一次短试跑</b><small>64 个环境 · 5 轮，只检查链路</small></span></div><div><span class="step-number">3</span><span><b>训练，观察，再比较</b><small>从保存的模型中找到进步</small></span></div></div><button class="btn primary full" onClick=${()=>onNew({kind:smoke?'train':'smoke'})}>${smoke?'开始正式训练':'开始第一次短试跑'}<${Icon} name="arrow" size=${17}/></button><p class="tiny muted center">训练时不需要保持机器人在线</p></section></div>
     <${ActionLabEntry} recipes=${state.recipes||[]} onBrowse=${onActions}/><div class="section-heading"><h2>选择一个练习方向</h2><span class="muted">为 HD1910 小鸭子准备</span></div><div class="recipe-grid">${(state.recipes||[]).filter(r=>!r.skill_defaults).map((r,i)=>html`<button class="recipe-card" onClick=${()=>onNew({recipe_id:r.id})}><span class=${'recipe-art '+(i?'terrain':'flat')}><${Icon} name=${i?'chart':'flask'} size=${28}/><span class="art-line"/></span><div><span class="recipe-card-top"><b>${r.title}</b>${!i&&html`<${Badge} tone="green">推荐起点<//>`}</span><p>${r.description||'使用任务配方，开始一次仿真训练。'}</p><span class="card-link">创建实验<${Icon} name="arrow" size=${15}/></span></div></button>`)}</div>
     <section class="panel recent-panel"><div class="panel-head"><h2>最近实验 <span class="count">${runs.length}</span></h2><span class="muted small-copy">每一次尝试都有记录</span></div>${runs.length?html`<${RunTable} runs=${runs.slice(0,6)} onSelect=${onSelect}/>`:html`<div class="empty-inline"><${Icon} name="flask"/><span>你的第一条训练记录，将出现在这里。</span></div>`}</section>
   </div>`;
@@ -129,9 +219,9 @@ function CheckpointRecommendation({run,best,selected,onPick}) {
   </div>`;
 }
 
-export function RunView({state,run,onNew,onAction,busy,onSelect,onCompare}) {
+export function RunView({state,run,initialCheckpoint,onNew,onAction,busy,onSelect,onCompare}) {
   const [metric,setMetric]=useState('reward'),[checkpointId,setCheckpointId]=useState(null),[view,setView]=useState('auto'),[follow,setFollow]=useState(true),log=useRef(null);
-  useEffect(()=>{setCheckpointId(null);setView('auto');},[run.id]);
+  useEffect(()=>{setCheckpointId(initialCheckpoint);setView('auto');},[run.id,initialCheckpoint]);
   useEffect(()=>{if(follow&&log.current)log.current.scrollTop=log.current.scrollHeight;},[run.logs?.length,follow]);
   const checkpoints=run.checkpoints||[],cp=checkpoints.find(c=>c.id===checkpointId)||checkpoints.at(-1),preview=view==='model'?null:cp;
   const actions=runActions(run,state.environment),last=run.metrics?.at(-1)||{},progress=run.progress||{},total=progress.total||run.config?.iterations||1;

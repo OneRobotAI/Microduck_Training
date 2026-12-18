@@ -202,6 +202,9 @@ def create_server(service, host="127.0.0.1", port=8093, *, web_root=None, shared
                 payload = self._payload()
                 if path == "/api/runs/delete":
                     return self._json(200, service.delete_runs(payload))
+                match = re.fullmatch(r"/api/runs/([a-f0-9]{12})/checkpoint/delete", path)
+                if match:
+                    return self._json(200, service.delete_checkpoint(match[1], payload))
                 if path == "/api/runs":
                     return self._json(201, {"run": service.create_run(payload)})
                 match = re.fullmatch(r"/api/runs/([a-f0-9]{12})/(pause|resume|stop|evaluate|export)", path)

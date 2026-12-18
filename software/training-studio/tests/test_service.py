@@ -185,6 +185,73 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(len(result["metrics"]), 2000)
         self.assertEqual(result["metrics"][-1]["iteration"], 2499)
 
+    def test_checkpoint_removal_restore_and_purge(self):
+        self.complete_smoke()
+        first = self.create(kind="train", config={"iterations": 3, "save_interval": 1})
+        rid = first["id"]
+        run = wait_for(self.service, rid, lambda r: r["status"] == "completed")
+        cp = run["checkpoints"][0]
+        payload = {"checkpoint_id": cp["id"], "mode": "hide"}
+        path = self.service._run_dir(rid) / cp["relative_path"]
+        self.assertTrue(self.service.delete_checkpoint(rid, payload)["run"]["checkpoints"][0]["warehouse_hidden"])
+        self.assertTrue(path.exists())
+        payload["mode"] = "restore"
+        self.assertFalse(self.service.delete_checkpoint(rid, payload)["run"]["checkpoints"][0]["warehouse_hidden"])
+        payload["mode"] = "purge"
+        with patch.object(self.service, "_save", side_effect=OSError("disk full")):
+            with self.assertRaises(StudioError):
+                self.service.delete_checkpoint(rid, payload)
+        self.assertTrue(path.exists())
+        self.service.delete_checkpoint(rid, payload)
+        self.assertFalse(path.exists())
+        self.assertEqual(len(self.service.get_run(rid)["checkpoints"]), 2)
+
+    def test_real_checkpoint_purge_is_scoped_and_protected(self):
+        rid = self.complete_smoke()["id"]
+        folder = self.root / "engine/logs/rsl_rl/microduck_hd1910_velocity" / ("test_studio_" + rid)
+        folder.mkdir(parents=True)
+        root = self.service._run_dir(rid)
+        run = self.service._runs[rid]
+        run.update(mode="real", kind="train", checkpoints=[], engine_log_dir=str(folder), artifacts=[])
+        self.service.mode = "real"
+        for n in (1, 10):
+            with zipfile.ZipFile(folder / f"model_{n}.pt", "w") as archive:
+                archive.writestr("model/data.pkl", b"fixture")
+                archive.writestr("model/version", b"3")
+            for kind in ("evaluations", "exports"):
+                rel = f"{kind}/model-{n}/sample"
+                (root / rel).parent.mkdir(parents=True)
+                (root / rel).touch()
+                run["artifacts"].append(rel)
+        self.service._scan_checkpoints(run, complete=True)
+        payload = {"checkpoint_id": "model-1", "mode": "purge"}
+        for status in ("paused", "running", "starting", "stopping"):
+            run["status"] = status
+            with self.assertRaises(StudioError):
+                self.service.delete_checkpoint(rid, payload)
+        run.update(status="completed", operation={"status": "running"})
+        with self.assertRaises(StudioError):
+            self.service.delete_checkpoint(rid, payload)
+        run.pop("operation")
+        self.service._runs["child"] = dict(status="running", parent_id=rid, resume_checkpoint_id="model-1")
+        with self.assertRaises(StudioError):
+            self.service.delete_checkpoint(rid, payload)
+        del self.service._runs["child"]
+        bad = root / "exports/model-1"
+        bad.rename(root / "backup")
+        bad.symlink_to(root / "exports/model-10", target_is_directory=True)
+        with self.assertRaises(StudioError):
+            self.service.delete_checkpoint(rid, payload)
+        bad.unlink()
+        (root / "backup").rename(bad)
+        self.service.delete_checkpoint(rid, payload)
+        self.assertFalse((folder / "model_1.pt").exists())
+        self.assertTrue((folder / "model_10.pt").exists())
+        for kind in ("evaluations", "exports"):
+            self.assertFalse((root / kind / "model-1").exists())
+            self.assertTrue(self.service.artifact_path(rid, f"{kind}/model-10/sample").exists())
+        self.assertEqual(len(self.service.get_run(rid)["checkpoints"]), 1)
+
     def test_real_log_checkpoints_only_come_from_this_run_directory(self):
         run = self.complete_smoke()
         owned = self.root / "engine/logs/rsl_rl/microduck_hd1910_velocity" / ("2026_studio_" + run["id"])
