@@ -24,7 +24,7 @@ from .config import (RECIPES, RECIPE_BY_ID, StudioError, recipe_config, schema_f
 from .environment import inspect_environment, runtime_environment
 from .resources import ResourceMonitor
 from .official_catalog import OfficialCatalog
-from . import deploy_package, official_task
+from . import deploy_package, official_task, robots
 
 
 ACTIVE = {"starting", "running", "paused", "stopping"}
@@ -172,7 +172,7 @@ class StudioService:
             return {"mode": self.mode, "environment": self.environment(), "recipes": copy.deepcopy([
                         r for r in RECIPES if self._adapter_ready(r["task_id"])
                     ]),
-                    **self.catalog.state(),
+                    **self.catalog.state(), "robots": robots.inventory(self),
                     "runs": [self._public(r) for r in sorted(self._runs.values(), key=lambda r: r["created_at"], reverse=True)],
                     "active_run_id": self._active}
 
@@ -371,9 +371,15 @@ class StudioService:
             return {"deleted": deleted}
 
     def create_run(self, payload, *, parent=None, checkpoint=None):
-        if not isinstance(payload, dict) or set(payload) - {"name", "recipe_id", "kind", "config", "profile", "skill", "overrides"}:
+        if not isinstance(payload, dict) or set(payload) - {"name", "recipe_id", "kind", "config", "profile", "skill", "overrides", "robot_id"}:
             raise StudioError("任务请求包含未知字段或格式无效")
+        robot_id = parent.get("robot_id") if parent else payload.get("robot_id")
+        robot = None
         recipe_id = payload.get("recipe_id", "hd1910-flat")
+        if robot_id is not None:
+            if recipe_id != "hd1910-flat" or self.mode != "real":
+                raise StudioError("自定义机械模型目前仅支持真实环境的 HD1910 平地行走")
+            _, robot = robots.lookup(self, robot_id)
         if not isinstance(recipe_id, str) or recipe_id not in RECIPE_BY_ID:
             raise StudioError("未知训练配方")
         recipe = RECIPE_BY_ID[recipe_id]
@@ -394,7 +400,7 @@ class StudioService:
             if not self._adapter_ready(recipe["task_id"]):
                 raise StudioError("此任务未通过 HD1910 适配检查，请重新检测运行环境", 409)
             family = smoke_family(recipe_id, self.mode, config, profile, skill, overrides)
-            if kind == "train" and not any(r["kind"] == "smoke" and r["status"] == "completed" and
+            if kind == "train" and not any(r.get("robot_id") == robot_id and r["kind"] == "smoke" and r["status"] == "completed" and
                                             json.dumps(smoke_family(r["recipe_id"], r["mode"], r["config"], r.get("profile"), r.get("skill"), r.get("overrides")), sort_keys=True) == json.dumps(family, sort_keys=True)
                                             for r in self._runs.values()):
                 raise StudioError("请先用同一配方、动作目标、随机种子、学习率和鸭子档案完成 64 环境、5 轮短试跑。", 409)
@@ -411,6 +417,9 @@ class StudioService:
                    "metrics": [], "checkpoints": [], "logs": [], "artifacts": []}
             if recipe.get("simulation_only"):
                 run.update(simulation_only=True, recipe_title=recipe["title"])
+            if robot:
+                run.update(robot_id=robot_id, robot=robot, simulation_only=True)
+                run["name"] = (robot["name"] + " · " + run["name"])[:100] if not parent else run["name"]
             run["smoke_family"] = family
             run["engine_source"] = self._engine_source()
             if run["task_id"] in official_task.ADAPTERS:
@@ -444,7 +453,7 @@ class StudioService:
                     overrides_path = self._run_dir(run_id) / "overrides.json"
                     atomic_json(overrides_path, applied)
                 argv = build_train_argv(run, self.training_root, checkpoint.get("engine_path") if checkpoint else None, overrides_path)
-                argv = official_task.engine_command(argv, run["task_id"])
+                argv = self._robot_command(argv, run)
                 cwd = self.training_root
             self._runs[run_id] = run
             self._active = run_id
@@ -866,8 +875,18 @@ class StudioService:
     def _artifact_url(self, run_id, relative):
         return f"/api/artifacts/{run_id}/" + quote(relative, safe="/")
 
+    def _robot_command(self, argv, run):
+        if not run.get("robot_id"):
+            return official_task.engine_command(argv, run["task_id"])
+        folder, info = robots.lookup(self, run["robot_id"])
+        if info != run["robot"]:
+            raise StudioError("实验机械模型不匹配")
+        index = argv.index("python") + 1
+        return [*argv[:index], str(Path(official_task.__file__).resolve()),
+                "--robot", str(folder / "robot_walk.xml"), *argv[index:]]
+
     def _operation_child(self, run, argv):
-        argv = official_task.engine_command(argv, run["task_id"])
+        argv = self._robot_command(argv, run)
         with self._condition:
             if self._closing:
                 raise RuntimeError("服务正在关闭")
@@ -960,7 +979,9 @@ class StudioService:
                         raise RuntimeError("引擎未生成 ONNX 文件")
                     provenance["onnx_normalizer"] = "engine scripts/export.py runner.export_policy_to_onnx (built-in observation normalizer)"
                     provenance["checkpoint_sha256"] = self._sha256(Path(checkpoint["engine_path"]))
-                    if run["task_id"] in official_task.SPECIAL:
+                    if run.get("robot_id"):
+                        provenance.update(simulation_only=True, robot=run["robot"])
+                    elif run["task_id"] in official_task.SPECIAL:
                         provenance["simulation_only"] = True
                         provenance["command_profile"] = official_task.SPECIAL[run["task_id"]]
                     else:

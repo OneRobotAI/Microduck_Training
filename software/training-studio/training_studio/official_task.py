@@ -151,7 +151,21 @@ def engine_command(argv, task):
 
 
 if __name__ == "__main__":
-    register(sys.argv[3] if sys.argv[1] == "-m" else sys.argv[2])
+    if sys.argv[1] == "--robot":
+        import mjlab_microduck.tasks  # populate registry before resolving the robot
+        from mjlab_microduck.robot import microduck_constants as constants
+        constants.MICRODUCK_WALK_XML = Path(sys.argv[2])
+        del sys.argv[1:3]
+        from mjlab.tasks.registry import load_env_cfg
+        task = sys.argv[3] if sys.argv[1] == "-m" else sys.argv[2]
+        cfg = load_env_cfg(task, play=sys.argv[1].endswith("evaluate.py"))
+        spec_fn = cfg.scene.entities["robot"].spec_fn
+        if spec_fn is not constants.get_walk_spec:
+            raise SystemExit("当前任务未使用自定义行走模型")
+        mass = spec_fn().compile().body_mass.sum()
+        print(f"Studio robot {constants.MICRODUCK_WALK_XML.parent.name} mass={mass:.7f}", flush=True)
+    else:
+        register(sys.argv[3] if sys.argv[1] == "-m" else sys.argv[2])
     # Forward only Studio's four trusted entry points, preserving their argument parsers.
     if sys.argv[1] == "-m" and sys.argv[2] in ("mjlab_microduck.studio_train", "mjlab_microduck.studio_contract"):
         sys.argv = sys.argv[2:]

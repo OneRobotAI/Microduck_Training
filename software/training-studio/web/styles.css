@@ -972,3 +972,19 @@ main { flex: 1; width: 100%; min-width: 0; padding: 24px; margin: 0 auto; }
 .adapter-panel section [role=alert] { color: var(--danger); }
 .adapter-panel section .text-button { background: transparent; }
 .adapter-panel section .adapter-start { background: var(--blue); color: var(--page); }
+
+.robot-reference,.robot-formats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+.robot-reference{align-items:center;padding:20px}
+.robot-formats{grid-template-columns:repeat(3,minmax(0,1fr));margin-top:18px}
+.robot-formats section{padding:22px;display:flex;flex-direction:column;align-items:flex-start}
+.robot-formats p,.robot-reference p{line-height:1.8;color:var(--muted);margin:10px 0 20px}
+.robot-formats button{margin-top:auto}
+@media(max-width:900px){.robot-formats,.robot-reference{grid-template-columns:1fr}}
+.cad-editor{padding:22px;margin-bottom:18px}
+.cad-editor p{line-height:1.7;margin:12px 0;color:var(--muted)}
+.cad-editor h3,.cad-editor fieldset{margin-top:20px}
+.cad-editor fieldset{min-width:0;border:0;padding:0}
+.cad-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:10px 0;border-bottom:1px solid var(--line)}
+.cad-row b,.cad-row select{margin-right:auto}
+.cad-row input{width:100px}
+.cad-scroll{max-height:320px;overflow:auto;margin-bottom:14px}

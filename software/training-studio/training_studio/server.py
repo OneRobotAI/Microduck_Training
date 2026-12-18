@@ -5,11 +5,32 @@ import json
 import mimetypes
 import re
 import socket
+import subprocess
+import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from .config import StudioError
+from . import robots
+
+
+_robot_lock = threading.Lock()
+
+
+def robot_data(root, kind, folder=None):
+    python = root / ".venv/bin/python"
+    if not python.is_file():
+        python = root / ".venv/Scripts/python.exe"
+    if not python.is_file():
+        raise StudioError("未找到训练引擎虚拟环境，请检查训练目录", 503)
+    with _robot_lock:
+        try:
+            return subprocess.run(
+                [str(python), str(Path(__file__).with_name("robot_export.py")), str(root), kind, *([str(folder)] if folder else [])],
+                capture_output=True, check=True, timeout=90).stdout
+        except (OSError, subprocess.SubprocessError):
+            raise StudioError("机械模型生成失败，请检查 robot_walk.xml、网格和训练环境依赖", 503) from None
 
 
 def safe_file(root, relative):
@@ -175,6 +196,19 @@ def create_server(service, host="127.0.0.1", port=8093, *, web_root=None, shared
             self._check_request(api)
             method = self.command
             if method in ("GET", "HEAD"):
+                robot = re.fullmatch(r"/api/robot/(?:([0-9a-f]{32})/)?(info|urdf|mjcf|glb)", path)
+                if robot:
+                    key, kind = robot.groups()
+                    folder = robots.lookup(service, key)[0] if key else None
+                    data = robot_data(service.training_root, kind, folder)
+                    if kind == "info":
+                        return self._json(200, json.loads(data))
+                    mime, ext = ("model/gltf-binary", "glb") if kind == "glb" else ("application/zip", "zip")
+                    self._headers(200, mime, len(data), {
+                        "Content-Disposition": f'attachment; filename="microduck-{kind}.{ext}"'})
+                    if method != "HEAD":
+                        self.wfile.write(data)
+                    return
                 if path == "/api/state":
                     return self._json(200, service.state())
                 if path == "/api/environment":
@@ -199,7 +233,16 @@ def create_server(service, host="127.0.0.1", port=8093, *, web_root=None, shared
                     return self._file(safe_file(shared_root, relative))
                 return self._file(safe_file(web_root, "index.html" if path == "/" else path.lstrip("/")))
             if method == "POST":
+                if path == "/api/robot/step":
+                    if self.headers.get("Transfer-Encoding") or self.headers.get_content_type() != "application/octet-stream":
+                        raise StudioError("请选择 STEP 文件", 415)
+                    length = self.headers.get("Content-Length", "")
+                    if not re.fullmatch("[0-9]{1,8}", length) or not 1 <= int(length) <= 50000000:
+                        raise StudioError("STEP 文件大小需在 50 MB 以内", 413)
+                    return self._json(201, robots.convert(service, self.rfile.read(int(length))))
                 payload = self._payload()
+                if path == "/api/robot/build":
+                    return self._json(201, robots.convert(service, payload))
                 if path == "/api/catalog/refresh":
                     if payload:
                         raise StudioError("更新目录不接受参数")
