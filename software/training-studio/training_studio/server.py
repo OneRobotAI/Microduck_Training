@@ -200,6 +200,10 @@ def create_server(service, host="127.0.0.1", port=8093, *, web_root=None, shared
                 return self._file(safe_file(web_root, "index.html" if path == "/" else path.lstrip("/")))
             if method == "POST":
                 payload = self._payload()
+                if path == "/api/catalog/refresh":
+                    if payload:
+                        raise StudioError("更新目录不接受参数")
+                    return self._json(200, {"started": service.catalog.refresh()})
                 if path == "/api/runs/delete":
                     return self._json(200, service.delete_runs(payload))
                 match = re.fullmatch(r"/api/runs/([a-f0-9]{12})/checkpoint/delete", path)

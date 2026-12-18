@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 
 from .config import RECIPES
+from .official_task import ADAPTERS
 
 
 def runtime_environment():
@@ -33,6 +34,7 @@ def inspect_environment(training_root, demo=False):
     add("uv", bool(uv) or demo, uv or "未找到 uv；本工具不自动安装依赖。")
     venv = root / ".venv" / "bin" / "python"
     add("已安装的锁定环境", demo or venv.is_file(), "真实模式要求已按 uv.lock 准备 .venv；运行时 --frozen --no-sync --offline。")
+    reports = {task: {"ok": True, "demo": True} for task in ADAPTERS} if demo else {}
     gpu = None
     dependency_versions = {}
     if not demo and linux and files_ok and uv and venv.is_file():
@@ -47,6 +49,8 @@ def inspect_environment(training_root, demo=False):
             "import importlib.metadata as m,torch,mjlab_microduck.tasks; "
             "from mjlab.tasks.registry import list_tasks; "
             "from mjlab.rl.config import RslRlBaseRunnerCfg\n"
+            "import runpy\n"
+            f"reports = runpy.run_path({str(Path(__file__).with_name('official_task.py'))!r})['probe']()\n"
             "versions = {}\n"
             "for name in ['mjlab','rsl-rl-lib','torch','mujoco-warp']:\n"
             " try:\n"
@@ -54,7 +58,7 @@ def inspect_environment(training_root, demo=False):
             " except m.PackageNotFoundError:\n"
             "  pass\n"
             "print(json.dumps({'gl':True,'version':m.version('mjlab'),'cuda':torch.cuda.is_available(),"
-            "'dependency_versions':versions,"
+            "'dependency_versions':versions,'adapters':reports,"
             "'gpu':torch.cuda.get_device_name(0) if torch.cuda.is_available() else None,"
             "'tasks':list_tasks(),'resume':all(k in RslRlBaseRunnerCfg.__dataclass_fields__ for k in ['resume','load_run','load_checkpoint'])}))"
         )
@@ -66,7 +70,8 @@ def inspect_environment(training_root, demo=False):
             data = json.loads(output.stdout.strip().splitlines()[-1]) if output.returncode == 0 else {}
             gl_detail = "图形后端导入通过。" if data.get("gl") else data.get("gl_error") or output.stderr[-1200:] or "图形后端未通过检查。"
             add("MuJoCo 图形后端", data.get("gl"), f"MUJOCO_GL={environment['MUJOCO_GL']}；{gl_detail}")
-            expected = {recipe["task_id"] for recipe in RECIPES}
+            expected = {recipe["task_id"] for recipe in RECIPES if recipe["task_id"] not in ADAPTERS}
+            reports = data.get("adapters", {})
             ok = data.get("version") == "1.3.0" and data.get("cuda") and data.get("resume") and expected.issubset(data.get("tasks", []))
             gpu = data.get("gpu")
             dependency_versions = data.get("dependency_versions", {})
@@ -75,7 +80,7 @@ def inspect_environment(training_root, demo=False):
             add("CUDA 与 mjlab 1.3.0", False, str(exc))
     else:
         add("CUDA 与 mjlab 1.3.0", demo, "演示不需要 GPU。" if demo else "前置条件不足，未启动 GPU 探测。")
-    return {"ready": all(c["ok"] for c in checks), "pause_supported": demo or linux,
+    return {"ready": all(c["ok"] for c in checks), "adapters": reports, "pause_supported": demo or linux,
             "checks": checks, "gpu": gpu, "training_root": str(root),
             "dependency_versions": dependency_versions,
             "dependency_versions_source": "installed Python distributions" if dependency_versions else "unavailable"}

@@ -15,7 +15,7 @@ class PretrainedCatalogTests(unittest.TestCase):
                 service = StudioService(Path(folder) / 'state', Path(folder) / 'engine', demo=True)
             try:
                 state = service.state()
-                self.assertEqual(len(state['pretrained_models']), 20)
+                self.assertEqual(len(state['pretrained_models']), 21)
                 self.assertEqual(state['runs'], [])
                 self.assertIsNone(state['active_run_id'])
                 self.assertFalse((Path(folder) / 'engine').exists())
@@ -24,8 +24,8 @@ class PretrainedCatalogTests(unittest.TestCase):
 
     def test_public_catalog_keeps_sources_hardware_and_capabilities_distinct(self):
         models = pretrained_models()
-        self.assertEqual(len(models), 20)
-        self.assertEqual(len({m['id'] for m in models}), 20)
+        self.assertEqual(len(models), 21)
+        self.assertEqual(len({m['id'] for m in models}), 21)
         for model in models:
             with self.subTest(model=model['id']):
                 self.assertEqual(model['format'], 'ONNX')
@@ -40,7 +40,7 @@ class PretrainedCatalogTests(unittest.TestCase):
                     self.assertIn(url.hostname, ('huggingface.co', 'github.com', 'raw.githubusercontent.com'))
                     self.assertFalse(url.username or url.password)
                 if model['source_kind'] == 'official':
-                    self.assertEqual(model['version'], 'V8')
+                    self.assertEqual(model['version'], 'V11')
                     self.assertEqual(model['servos'], 'XL330')
                     self.assertIn(model['revision'], model['download_url'])
                 else:
@@ -53,7 +53,7 @@ class PretrainedCatalogTests(unittest.TestCase):
         self.assertEqual(len(bundled), 5)
         self.assertTrue(all(m['source_kind'] == 'community' and m['model_file'].endswith('.onnx') for m in bundled))
         self.assertTrue(all(any('发布包' in text for text in m['details']) for m in bundled))
-        self.assertEqual(sum(m['requires_rollers'] for m in models), 6)
+        self.assertEqual(sum(m['requires_rollers'] for m in models), 7)
 
     def test_callers_cannot_mutate_future_catalog(self):
         models = pretrained_models()

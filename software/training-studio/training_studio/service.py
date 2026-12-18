@@ -23,8 +23,8 @@ from .config import (RECIPES, RECIPE_BY_ID, StudioError, recipe_config, schema_f
                      skill_command_contract, validate_overrides, validate_profile, validate_skill)
 from .environment import inspect_environment, runtime_environment
 from .resources import ResourceMonitor
-from .pretrained import pretrained_models
-from . import deploy_package
+from .official_catalog import OfficialCatalog
+from . import deploy_package, official_task
 
 
 ACTIVE = {"starting", "running", "paused", "stopping"}
@@ -73,6 +73,7 @@ def atomic_json(path, data):
 class StudioService:
     def __init__(self, state_dir, training_root, demo=False, demo_interval=0.45):
         self.state_dir = Path(state_dir).resolve()
+        self.catalog = OfficialCatalog(self.state_dir, atomic_json)
         self.training_root = Path(training_root).resolve()
         self.mode = "demo" if demo else "real"
         self.demo_interval = demo_interval
@@ -90,6 +91,7 @@ class StudioService:
         self._closing = False
         self._resource_monitor = ResourceMonitor(mode=self.mode)
         self._environment = inspect_environment(self.training_root, demo)
+        self._save_adapters()
         (self.state_dir / "runs").mkdir(parents=True, exist_ok=True)
         for path in (self.state_dir / "runs").glob("*/run.json"):
             try:
@@ -149,12 +151,28 @@ class StudioService:
         result = inspect_environment(self.training_root, self.mode == "demo")
         with self._condition:
             self._environment = result
+            self._save_adapters()
             return copy.deepcopy(result)
+
+    def _save_adapters(self):
+        if self.mode == "real":
+            report = {"checked_at": now(), "adapters": self._environment.get("adapters", {}),
+                      "engine": self._engine_source(), "adapter_sha256": self._sha256(Path(official_task.__file__))}
+            try:
+                atomic_json(self.state_dir / "adaptation-report.json", report)
+            except OSError:
+                self._environment["report_error"] = "适配报告未能写入磁盘"
+            self._environment["adapter_checked_at"] = report["checked_at"]
+
+    def _adapter_ready(self, task):
+        return task not in official_task.ADAPTERS or self._environment.get("adapters", {}).get(task, {}).get("ok", False)
 
     def state(self):
         with self._condition:
-            return {"mode": self.mode, "environment": self.environment(), "recipes": copy.deepcopy(RECIPES),
-                    "pretrained_models": pretrained_models(),
+            return {"mode": self.mode, "environment": self.environment(), "recipes": copy.deepcopy([
+                        r for r in RECIPES if self._adapter_ready(r["task_id"])
+                    ]),
+                    **self.catalog.state(),
                     "runs": [self._public(r) for r in sorted(self._runs.values(), key=lambda r: r["created_at"], reverse=True)],
                     "active_run_id": self._active}
 
@@ -364,6 +382,8 @@ class StudioService:
         profile = validate_profile(payload.get("profile"))
         skill = validate_skill(recipe_id, payload.get("skill"))
         overrides = validate_overrides(payload.get("overrides"))
+        if recipe["task_id"] in official_task.ADAPTERS and overrides:
+            raise StudioError("此配方使用独立训练课程，暂不接受通用参数覆盖")
         name = payload.get("name") or (recipe["title"] + (" · 冒烟测试" if kind == "smoke" else " · 训练"))
         if not isinstance(name, str) or not name.strip() or len(name) > 100 or any(ord(c) < 32 for c in name):
             raise StudioError("任务名称最多 100 字，不能包含控制字符")
@@ -371,6 +391,8 @@ class StudioService:
             self._ensure_available()
             if not self._environment["ready"]:
                 raise StudioError("真实训练环境未就绪", 409, self.environment())
+            if not self._adapter_ready(recipe["task_id"]):
+                raise StudioError("此任务未通过 HD1910 适配检查，请重新检测运行环境", 409)
             family = smoke_family(recipe_id, self.mode, config, profile, skill, overrides)
             if kind == "train" and not any(r["kind"] == "smoke" and r["status"] == "completed" and
                                             json.dumps(smoke_family(r["recipe_id"], r["mode"], r["config"], r.get("profile"), r.get("skill"), r.get("overrides")), sort_keys=True) == json.dumps(family, sort_keys=True)
@@ -387,8 +409,14 @@ class StudioService:
                    "experiment_name": recipe["experiment_name"], "skill": skill, "overrides": overrides,
                    "progress": {"iteration": start_iteration, "total": start_iteration + config["iterations"], "elapsed_seconds": 0},
                    "metrics": [], "checkpoints": [], "logs": [], "artifacts": []}
+            if recipe.get("simulation_only"):
+                run.update(simulation_only=True, recipe_title=recipe["title"])
             run["smoke_family"] = family
             run["engine_source"] = self._engine_source()
+            if run["task_id"] in official_task.ADAPTERS:
+                run["adaptation"] = copy.deepcopy(self._environment["adapters"][run["task_id"]])
+                run["engine_source"]["official_task"] = official_task.source_id(run["task_id"])
+                run["engine_source"]["adapter_sha256"] = self._sha256(Path(official_task.__file__))
             if skill is not None:
                 run["command_contract"] = skill_command_contract(skill)
                 self._skill_file(run)
@@ -416,6 +444,7 @@ class StudioService:
                     overrides_path = self._run_dir(run_id) / "overrides.json"
                     atomic_json(overrides_path, applied)
                 argv = build_train_argv(run, self.training_root, checkpoint.get("engine_path") if checkpoint else None, overrides_path)
+                argv = official_task.engine_command(argv, run["task_id"])
                 cwd = self.training_root
             self._runs[run_id] = run
             self._active = run_id
@@ -838,6 +867,7 @@ class StudioService:
         return f"/api/artifacts/{run_id}/" + quote(relative, safe="/")
 
     def _operation_child(self, run, argv):
+        argv = official_task.engine_command(argv, run["task_id"])
         with self._condition:
             if self._closing:
                 raise RuntimeError("服务正在关闭")
@@ -904,7 +934,7 @@ class StudioService:
                     if skill_file:
                         argv += ["--balance-config", str(skill_file), "--seed", str(run["config"]["seed"])]
                     else:
-                        argv += ["--steps", "250"]
+                        argv += ["--steps", "250", "--seed", str(run["config"]["seed"])]
                     self._operation_child(run, argv)
                     if skill is not None:
                         evaluation_summary = self._balance_evaluation_summary(eval_folder / "evaluation.json", skill)
@@ -930,26 +960,35 @@ class StudioService:
                         raise RuntimeError("引擎未生成 ONNX 文件")
                     provenance["onnx_normalizer"] = "engine scripts/export.py runner.export_policy_to_onnx (built-in observation normalizer)"
                     provenance["checkpoint_sha256"] = self._sha256(Path(checkpoint["engine_path"]))
-                    contract_path = export_folder / "deployment-contract.json"
-                    self._operation_child(run, ["uv", "run", "--frozen", "--no-sync", "--offline", "python", "-m",
-                                                "mjlab_microduck.studio_contract", run["task_id"], "--out", str(contract_path)])
-                    try:
-                        contract = json.loads(contract_path.read_text(encoding="utf-8"))
-                        files = deploy_package.build_package(
-                            contract, policy.read_bytes(), name=run["name"],
-                            description=f"{RECIPE_BY_ID[run['recipe_id']]['title']} · 检查点 {checkpoint['name']}",
-                            source={"checkpoint": checkpoint["name"],
-                                    "training_iteration": checkpoint.get("iteration")})
-                    except (OSError, ValueError) as exc:
-                        raise RuntimeError(f"部署包自检失败：{exc}") from None
-                    studio_relative = f"exports/{suffix}/policy-studio.zip"
-                    deploy_package.write_zip(folder / studio_relative, files)
-                    provenance["studio_package"] = {
-                        "file": "policy-studio.zip",
-                        "files": sorted(files),
-                        "onnx_sha256": hashlib.sha256(policy.read_bytes()).hexdigest(),
-                        "validated": "local deploy_package checks; run robotd validate-policy before installing",
-                    }
+                    if run["task_id"] in official_task.SPECIAL:
+                        provenance["simulation_only"] = True
+                        provenance["command_profile"] = official_task.SPECIAL[run["task_id"]]
+                    else:
+                        contract_path = export_folder / "deployment-contract.json"
+                        self._operation_child(run, ["uv", "run", "--frozen", "--no-sync", "--offline", "python", "-m",
+                                                    "mjlab_microduck.studio_contract", run["task_id"], "--out", str(contract_path)])
+                        try:
+                            contract = json.loads(contract_path.read_text(encoding="utf-8"))
+                            if run["task_id"] in official_task.ADAPTERS and (
+                                    contract.get("task") != run["task_id"] or
+                                    contract.get("slot") != official_task.ADAPTERS[run["task_id"]][1]):
+                                raise ValueError("适配任务与导出用途不一致")
+                            files = deploy_package.build_package(
+                                contract, policy.read_bytes(), name=run["name"],
+                                entry_pose="seated" if run["task_id"] == official_task.STAND else "standing",
+                                description=f"{RECIPE_BY_ID[run['recipe_id']]['title']} · 检查点 {checkpoint['name']}",
+                                source={"checkpoint": checkpoint["name"],
+                                        "training_iteration": checkpoint.get("iteration")})
+                        except (OSError, ValueError) as exc:
+                            raise RuntimeError(f"部署包自检失败：{exc}") from None
+                        studio_relative = f"exports/{suffix}/policy-studio.zip"
+                        deploy_package.write_zip(folder / studio_relative, files)
+                        provenance["studio_package"] = {
+                            "file": "policy-studio.zip",
+                            "files": sorted(files),
+                            "onnx_sha256": hashlib.sha256(policy.read_bytes()).hexdigest(),
+                            "validated": "local deploy_package checks; run robotd validate-policy before installing",
+                        }
                 else:
                     provenance["warning"] = "DEMO：仅配置、档案和文本检查点；没有 PT/ONNX 权重，不可部署。"
                 relative = f"exports/{suffix}/{'demo-records' if self.mode == 'demo' else 'policy-bundle'}.zip"
@@ -1039,6 +1078,8 @@ class StudioService:
         for relative in ("pyproject.toml", "uv.lock", "scripts/export.py", "src/mjlab_microduck/train_cli.py",
                          "src/mjlab_microduck/tasks/__init__.py", "src/mjlab_microduck/tasks/microduck_hd1910_env_cfg.py",
                          "src/mjlab_microduck/tasks/microduck_velocity_env_cfg.py",
+                         "src/mjlab_microduck/tasks/microduck_velstand_env_cfg.py",
+                         "src/mjlab_microduck/tasks/microduck_standup_env_cfg.py",
                          "src/mjlab_microduck/balance_parameters.py", "src/mjlab_microduck/tasks/mdp.py",
                          "src/mjlab_microduck/tasks/microduck_balance_env_cfg.py"):
             path = self.training_root / relative
@@ -1063,6 +1104,7 @@ class StudioService:
         return result
 
     def shutdown(self):
+        self.catalog.stop.set()
         with self._condition:
             self._closing = True
             children = list(self._children.items())

@@ -78,7 +78,11 @@ def balance_rollout(env, raw_env, policy, *, skill, trial_steps, measure, summar
 def main():
     parser = argparse.ArgumentParser(description="Bounded Microduck policy evaluation (CUDA)")
     balance_task = "Mjlab-Balance-Flat-MicroDuck-HD1910"
-    parser.add_argument("task_id", choices=("Mjlab-Velocity-Flat-MicroDuck-HD1910", "Mjlab-Velocity-Rough-MicroDuck-HD1910", balance_task))
+    if __package__:
+        from .official_task import ADAPTERS
+    else:
+        from official_task import ADAPTERS
+    parser.add_argument("task_id", choices=(*ADAPTERS, "Mjlab-Velocity-Flat-MicroDuck-HD1910", "Mjlab-Velocity-Rough-MicroDuck-HD1910", balance_task, "Mjlab-StandUp-Flat-MicroDuck-HD1910", "Mjlab-VelStand-Rough-MicroDuck-HD1910"))
     parser.add_argument("--checkpoint-file", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--steps", type=int, default=250)
@@ -108,6 +112,12 @@ def main():
     cfg = load_env_cfg(args.task_id, play=True)
     # Actuators sample voltage/resistance when the environment is constructed.
     # Seeding only the later trial resets cannot reproduce that initial physics.
+    if args.task_id == "Mjlab-StandUp-Flat-MicroDuck-HD1910":
+        cfg.curriculum.pop("ground_state_mix")
+        cfg.events["set_ground_state"].params.update(
+            sitting_prob=1.0, standing_prob=0., face_down_prob=0., face_up_prob=0.)
+        cfg.viewer.distance = .7
+        cfg.viewer.elevation = -15.
     cfg.seed = args.seed
     cfg.scene.num_envs = 1
     cfg.viewer.width, cfg.viewer.height = 960, 540

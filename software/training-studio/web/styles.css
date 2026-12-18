@@ -943,3 +943,32 @@ main { flex: 1; width: 100%; min-width: 0; padding: 24px; margin: 0 auto; }
 .removed-models { margin:0 0 16px; }
 .removed-models .archive-row span { flex:1; overflow-wrap:anywhere; }
 .delete-dialog p, .delete-dialog b { overflow-wrap:anywhere; }
+
+.official-training { margin: 12px 0; padding: 12px; border-radius: 12px; background: var(--blue-soft); }
+.official-training p { color: var(--ink); font-size: 13px; line-height: 1.65; margin: 0 0 10px; }
+.pretrained-card-action > .catalog-verification { margin-bottom: 12px; }
+
+.catalog-sync,.source-tools,.source-task > div { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; }
+.catalog-sync { padding:16px 20px; margin-bottom:18px; color:var(--muted); font-size:13px; }
+.catalog-sync b { color:var(--link); }
+.catalog-sync small,.source-task code { display:block; margin-top:6px; overflow-wrap:anywhere; }
+.catalog-sync [role=alert] { color:var(--warn); }
+.source-tools { margin:18px 0; }
+.source-task { padding:20px; }
+.source-task h2 { font-size:17px; }
+.source-catalog p,.source-task details { color:var(--muted); font-size:13px; line-height:1.7; }
+.source-task p,.source-task details,.source-task details div { margin-top:12px; }
+.source-task button { margin-top:10px; background:var(--blue-soft); color:var(--link); }
+.source-task summary { cursor:pointer; }
+@media(max-width:540px) {
+  .catalog-tabs button { padding:8px 3px; font-size:12px; gap:3px; }
+  .catalog-tabs button span { display:none; }
+}
+
+.adapter-panel section { margin-top: 8px; padding: 14px; border-radius: 12px; background: var(--page); font-size: 13px; }
+.adapter-panel section b { color: var(--link); }
+.adapter-panel section p { margin-top: 6px; overflow-wrap: anywhere; }
+.adapter-panel section small, .adapter-panel section a { display: block; margin-top: 10px; }
+.adapter-panel section [role=alert] { color: var(--danger); }
+.adapter-panel section .text-button { background: transparent; }
+.adapter-panel section .adapter-start { background: var(--blue); color: var(--page); }

@@ -2,6 +2,7 @@
 import copy
 import json
 import math
+from .official_task import ADAPTERS, SPECIAL
 
 
 class StudioError(Exception):
@@ -18,7 +19,7 @@ SKILL_LIMITS = {"support_side": ["left", "right"],
                 "lift_height_m": {"min": 0.005, "max": 0.02, "step": 0.005},
                 "hold_seconds": {"min": 1, "max": 5, "step": 1}}
 RECIPES = [
-    {"id": "hd1910-flat", "title": "HD1910 平地行走", "description": "练习在平地站稳、向前行走和转向。先短试跑，确认环境能正常运行。",
+    {"id": "hd1910-flat", "official_model": "official-alpha_walking", "title": "HD1910 平地行走", "description": "练习在平地站稳、向前行走和转向。先短试跑，确认环境能正常运行。",
      "catalog": {"category": "行走", "tags": ["平地", "基础步态", "转向"],
                  "preview_kind": "robot_model", "source_label": "项目内置",
                  "verification_state": "pipeline", "verification_label": "已完成短试跑",
@@ -42,7 +43,44 @@ RECIPES = [
      "skill_defaults": dict(SKILL_DEFAULTS), "skill_limits": copy.deepcopy(SKILL_LIMITS),
      "hardware": "Linux + NVIDIA CUDA 显卡；HD1910 舵机模型",
      "validation": "已完成左右两组真实 GPU 短试跑、评估和导出；当前 5 轮策略为 0/8 成功，尚未学会动作，也未经过真机验证。"},
+    {"id": "hd1910-velstand", "title": "HD1910 行走与倒地恢复", "official_model": "official-velstand",
+     "description": "在起伏地形练习行走和倒地恢复。沿用官方 VelStand 任务，使用 HD1910 M6 执行器从头训练。",
+     "catalog": {"category": "行走", "tags": ["起身", "倒地恢复", "官方任务"],
+                 "preview_kind": "text", "source_label": "官方任务 · HD1910 适配",
+                 "verification_state": "pipeline", "verification_label": "已完成短试跑",
+                 "instructions": ["先完成 64 个环境、5 轮短试跑。", "正式训练保留官方恢复课程，不加载 XL330 权重。", "先在仿真中单独验证起身和步态。普通回放不保证出现倒地场景。"]},
+     "task_id": "Mjlab-VelStand-Rough-MicroDuck-HD1910", "experiment_name": "microduck_hd1910_velstand",
+     "defaults": dict(DEFAULTS, num_envs=512, iterations=3000, save_interval=100),
+     "hardware": "Linux + NVIDIA CUDA · HD1910 普通脚掌",
+     "validation": "使用非 Backlash 版 VelStand，未验证真机。导出为行走策略，安装前需核对站姿、关节及控制参数。"},
+    {"id": "hd1910-standup", "title": "HD1910 独立起立",
+     "description": "从坐姿平稳起身。训练保留官方混合姿态课程，评估从坐姿开始。",
+     "catalog": {"category": "姿态", "tags": ["起身", "坐姿", "官方任务"],
+                 "preview_kind": "text", "source_label": "官方任务 · HD1910 适配",
+                 "verification_state": "pipeline", "verification_label": "已验证短试跑与导出",
+                 "instructions": ["先完成 64 个环境、5 轮短试跑。", "观察从坐姿起身及保持站立的表现。", "导出到 stand 用途，需核对真机坐姿和切换条件。"]},
+     "task_id": "Mjlab-StandUp-Flat-MicroDuck-HD1910", "experiment_name": "microduck_hd1910_standup",
+     "defaults": dict(DEFAULTS, num_envs=512, iterations=3000, save_interval=100),
+     "hardware": "Linux + NVIDIA CUDA · HD1910 普通脚掌",
+     "validation": "已在 RTX 5060 Ti 验证 5 轮短试跑、坐姿评估和导出。尚未验证起立成功率或真机表现。"},
 ]
+for task, spec in SPECIAL.items():
+    roller = spec["roller"]
+    title = spec["title"]
+    RECIPES.append({
+        "id": "hd1910-" + spec["slug"], "task_id": task, "title": "HD1910 " + title,
+        "source_task": spec["source"], "requires_rollers": roller, "simulation_only": True,
+        "official_model": "official-" + spec["published"] if spec["published"] else None,
+        "description": f"使用官方{title}任务和 HD1910 M6 驱动进行仿真训练。",
+        "experiment_name": ADAPTERS[task][2],
+        "catalog": {"category": "滑轮" if roller else "姿态" if spec["slug"] == "sitstand" else "技巧",
+                    "tags": [title, "HD1910", "仿真训练"], "preview_kind": "text",
+                    "source_label": "官方任务 · HD1910 适配", "verification_state": "unverified",
+                    "verification_label": "仅仿真", "instructions": ["先完成 5 轮短试跑。", "在仿真回放中检查动作。"]},
+        "defaults": dict(DEFAULTS, num_envs=512, iterations=3000, save_interval=100),
+        "hardware": "HD1910 · " + ("滑轮脚" if roller else "普通脚掌"),
+        "validation": "仅供仿真，训练归档不可直接导入机器人。"
+    })
 RECIPE_BY_ID = {r["id"]: r for r in RECIPES}
 
 
@@ -224,7 +262,9 @@ PARAM_BY_KEY = {p["key"]: p for group in PARAM_GROUPS for p in group["params"]}
 def schema_for(recipe_id):
     if not isinstance(recipe_id, str) or recipe_id not in RECIPE_BY_ID:
         raise StudioError("未知训练配方")
-    return {"recipe_id": recipe_id, "groups": copy.deepcopy(PARAM_GROUPS)}
+    # VelStand has a phase-dependent reward curriculum, unlike the walking schema.
+    groups = [] if RECIPE_BY_ID[recipe_id]["task_id"] in ADAPTERS else PARAM_GROUPS
+    return {"recipe_id": recipe_id, "groups": copy.deepcopy(groups)}
 
 
 def validate_overrides(overrides):

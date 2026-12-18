@@ -32,6 +32,7 @@ def main():
     try:
         service = StudioService(args.state_dir, args.training_root, demo=args.demo)
         server = create_server(service, args.host, args.port, token=args.token)
+        service.catalog.start()
         url_host = "127.0.0.1" if args.host == "0.0.0.0" else args.host
         url = f"http://{url_host}:{server.server_address[1]}"
         print(f"Microduck Training Studio · {'DEMO 合成演示' if args.demo else '真实训练'} · {url}", flush=True)

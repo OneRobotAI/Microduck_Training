@@ -29,7 +29,7 @@ export function skillSummary(skill) {
 }
 export function recipeTitle(value, recipes=[]) {
   const id=typeof value==='string'?value:value?.recipe_id||value?.id;
-  return recipes.find(r=>r.id===id)?.title||value?.title||value?.recipe_title||({'hd1910-flat':'HD1910 平地行走','hd1910-rough':'HD1910 起伏地形','hd1910-single-leg':'HD1910 单脚平衡'}[id])||id||'训练配方';
+  return recipes.find(r=>r.id===id)?.title||value?.title||value?.recipe_title||({'hd1910-standup':'HD1910 独立起立','hd1910-velstand':'HD1910 行走与倒地恢复','hd1910-flat':'HD1910 平地行走','hd1910-rough':'HD1910 起伏地形','hd1910-single-leg':'HD1910 单脚平衡'}[id])||id||'训练配方';
 }
 export function recipeCatalog(recipe={}) {
   const meta=recipe.catalog||{},balance=!!recipe.skill_defaults;
@@ -197,4 +197,26 @@ export function modelGroups(runs, favorites) {
     }).reverse();
     return {run,items};
   });
+}
+
+export function sourceFamilies(ids,recipes) {
+  const names={Velocity:'行走',VelStand:'行走与倒地恢复',StandUp:'独立起立',SitStand:'坐下与站起',
+    GroundPick:'低头捡取',BallKick:'踢球',Roulade:'前滚翻',RollerCrouch:'滑轮下蹲',
+    RollerSlope:'滑轮下坡',RollerStandUp:'滑轮起身',Spin:'滑轮原地旋转',Swizzle:'葫芦滑行',Rollers:'滑轮滑行'};
+  const groups=new Map();
+  for(const id of ids){
+    const family=id.endsWith('-Rollers')?'Rollers':id.includes('-Swizzle-')?'Swizzle':id.split('-')[1];
+    if(!groups.has(family))groups.set(family,{family,title:names[family]||family,
+      roller:/^(Roller|Swizzle|Spin)/.test(family),variants:[]});
+    if(family==='BallKick'&&id==='Mjlab-BallKick-Flat-MicroDuck'){
+      for(const [foot,terrain] of [['Left','左脚'],['Right','右脚']]){
+        const task=id+'-'+foot+'-HD1910';
+        groups.get(family).variants.push({id,task,terrain,recipe:recipes.find(r=>r.task_id===task)});
+      }
+      continue;
+    }
+    const recipe=recipes.find(r=>r.task_id===id+'-HD1910');
+    groups.get(family).variants.push({id,recipe,terrain:id.includes('-Rough-')?'起伏地形':id.includes('-Flat-')?'平地':'专项',backlash:id.includes('-Backlash-')});
+  }
+  return [...groups.values()].sort((a,b)=>Number(b.variants.some(v=>v.recipe))-Number(a.variants.some(v=>v.recipe)));
 }

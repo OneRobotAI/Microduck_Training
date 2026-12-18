@@ -252,3 +252,20 @@ test('model warehouse groups by experiment, deduplicates labels and retains stop
   assert.deepEqual(groups[0].items[0].tags,['已导出','最终模型','我的收藏']);
   assert.deepEqual(groups[1].items[0].tags,[]);
 });
+
+test('official source tasks expose only exact local HD1910 matches',()=>{
+  const id='Mjlab-VelStand-Rough-MicroDuck';
+  const groups=state.sourceFamilies([id,'Mjlab-VelStand-Rough-Backlash-MicroDuck','Mjlab-Spin-Flat-MicroDuck'],[{task_id:id+'-HD1910',id:'hd1910-velstand'}]);
+  assert.equal(groups.length,2);
+  assert.equal(groups[0].variants[0].recipe.id,'hd1910-velstand');
+  assert.equal(groups[0].variants[1].recipe,undefined);
+  assert.equal(groups[1].roller,true);
+});
+
+test('left and right kick share a source but select independent tasks',()=>{
+  const id='Mjlab-BallKick-Flat-MicroDuck';
+  const recipes=['Left','Right'].map(foot=>({task_id:id+'-'+foot+'-HD1910'}));
+  const [group]=state.sourceFamilies([id],recipes);
+  assert.deepEqual(group.variants.map(v=>v.recipe),recipes);
+  assert.deepEqual(group.variants.map(v=>v.task),recipes.map(r=>r.task_id));
+});
