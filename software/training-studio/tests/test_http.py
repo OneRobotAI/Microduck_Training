@@ -48,6 +48,57 @@ class HttpTests(unittest.TestCase):
         conn.close()
         return res.status, body, dict(res.headers)
 
+    def test_delete_batch(self):
+        ids = ["a"*12, "b"*12]
+        folders = [self.service._run_dir(i) for i in ids]
+        for rid, folder in zip(ids, folders):
+            run = dict(id=rid, status="completed", mode="demo", created_at="test")
+            self.service._runs[rid] = run
+            self.service._save(run)
+            (folder / "export.zip").touch()
+
+        def delete(items, mode):
+            return self.request("POST", "/api/runs/delete", {"ids": items, "mode": mode})[0]
+
+        second = self.service._runs[ids[1]]
+        for status in ("starting", "running", "paused", "stopping"):
+            second["status"] = status
+            self.assertEqual(delete(ids, "purge"), 409)
+        second.update(status="completed", operation={"status": "running"})
+        self.assertEqual(delete(ids, "record"), 409)
+        second["operation"] = {}
+        self.assertEqual(delete(ids, "invalid"), 400)
+        self.assertEqual(delete(ids * 2, "purge"), 400)
+        self.assertTrue((folders[0] / "run.json").exists())
+        self.assertEqual(delete(ids[:1], "record"), 200)
+        self.assertTrue((folders[0] / "export.zip").exists())
+        self.assertFalse((folders[0] / "run.json").exists())
+        self.assertEqual(delete(ids[1:], "purge"), 200)
+        self.assertFalse(folders[1].exists())
+        self.assertEqual(self.service.state()["runs"], [])
+
+    def test_purge_checks_engine_path(self):
+        from training_studio.commands import experiment_for
+        from training_studio.config import RECIPE_BY_ID
+        rid = "c"*12
+        run = dict(id=rid, status="completed", mode="real", recipe_id="hd1910-flat",
+                   task_id=RECIPE_BY_ID["hd1910-flat"]["task_id"], engine_log_dir=str(self.web))
+        self.service._runs[rid] = run
+        self.service._save(run)
+        body = {"ids": [rid], "mode": "purge"}
+        self.assertEqual(self.request("POST", "/api/runs/delete", body)[0], 409)
+        logs = self.service.training_root / "logs" / "rsl_rl" / experiment_for(run) / ("test_studio_" + rid)
+        logs.parent.mkdir(parents=True)
+        run["engine_log_dir"] = str(logs)
+        logs.symlink_to(self.web, target_is_directory=True)
+        self.assertEqual(self.request("POST", "/api/runs/delete", body)[0], 409)
+        logs.unlink()
+        logs.mkdir()
+        (logs / "model_4.pt").touch()
+        self.assertEqual(self.request("POST", "/api/runs/delete", body)[0], 200)
+        self.assertFalse(logs.exists())
+        self.assertTrue(self.web.exists())
+
     def test_state_and_static_assets(self):
         status, body, headers = self.request("GET", "/api/state")
         self.assertEqual(status, 200)

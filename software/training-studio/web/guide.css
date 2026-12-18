@@ -34,7 +34,7 @@
   .guide-layout { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .guide-index { position: static; padding: 0; }
   .guide-index .toc > ul > li > ul { display: flex; flex-wrap: wrap; gap: 4px; }
-  .guide-index .toc a { padding: 5px 10px; background: #fff; }
+  .guide-index .toc a { padding: 5px 10px; background: var(--board); }
   .guide-source { margin: 10px; }
   .guide-bottom { padding-left: 32px; }
 }

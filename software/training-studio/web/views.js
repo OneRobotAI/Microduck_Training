@@ -1,14 +1,52 @@
 import {html,useState,useEffect,useRef} from '/shared/vendor/preact-htm.module.js';
 import {Icon,Badge,Status,Empty,Stat,Chart,DuckStage,RunTable} from './ui.js';
-import {runActions,actionPayload,formatNumber,elapsed,dateText,statusText,CONFIG_FIELDS,comparisonCandidates,recipeTitle,skillSummary,runDraft,metersToCm,defaultsFor,hasMatchingSmoke} from './state.js';
+import {recommendCheckpoint,runActions,actionPayload,formatNumber,elapsed,dateText,statusText,CONFIG_FIELDS,comparisonCandidates,recipeTitle,skillSummary,runDraft,metersToCm,defaultsFor,hasMatchingSmoke} from './state.js';
 import {request,download} from './client.js';
 import {ActionLabEntry,SkillSummary,EvaluationSummary} from './skillform.js';
 import {ResourcePanel} from './resources.js';
 
-export function Experiments({state,onSelect,onNew,onCompare}) {
+export function Experiments({state,onSelect,onNew,onCompare,onDeleted}) {
   const [filter,setFilter]=useState('all'),[search,setSearch]=useState('');
   const runs=(state.runs||[]).filter(r=>(filter==='all'||r.kind===filter)&&r.name.toLowerCase().includes(search.toLowerCase()));
-  return html`<div class="page-enter"><div class="page-heading"><div><h1>我的实验<span class="title-dot">.</span></h1><p>每一次尝试，都有参数、曲线和模型记录。</p></div><button class="btn primary" onClick=${()=>onNew()}><${Icon} name="plus"/>新建训练</button></div><div class="stat-grid three"><${Stat} label="全部实验" value=${state.runs.length} icon="flask"/><${Stat} label="正在运行" value=${state.runs.filter(r=>['running','starting','paused'].includes(r.status)).length} icon="play"/><${Stat} label="已完成" value=${state.runs.filter(r=>r.status==='completed').length} icon="check"/></div><section class="panel"><div class="panel-head experiments-toolbar"><div class="segmented"><button class=${filter==='all'?'active':''} onClick=${()=>setFilter('all')}>全部</button><button class=${filter==='train'?'active':''} onClick=${()=>setFilter('train')}>正式训练</button><button class=${filter==='smoke'?'active':''} onClick=${()=>setFilter('smoke')}>短试跑</button></div><input class="search-input" type="search" placeholder="搜索实验名称" aria-label="搜索实验" value=${search} onInput=${e=>setSearch(e.target.value)}/></div>${runs.length?html`<${RunTable} runs=${runs} onSelect=${onSelect}/>`:html`<${Empty} title=${search?'没有找到这个实验':'还没有训练记录'}>从短试跑开始，记录你的第一次尝试。<//>`}</section>${state.runs.filter(r=>r.kind==='train').length>1&&html`<button class="btn compare-entry" onClick=${()=>onCompare(state.runs.find(r=>r.kind==='train'))}><${Icon} name="compare"/>选择两个实验进行比较</button>`}</div>`;
+  const [checked,setChecked]=useState([]),[targets,setTargets]=useState([]);
+  const [mode,setMode]=useState('record'),[busy,setBusy]=useState(false),[error,setError]=useState('');
+  const dialog=useRef(null);
+  const eligible=r=>r.id!==state.active_run_id && !['starting','running','paused','stopping'].includes(r.status) && r.operation?.status!=='running';
+  const available=runs.filter(eligible), chosen=available.filter(r=>checked.includes(r.id));
+  const openDelete=items=>{
+    setTargets(items);setMode('record');setError('');dialog.current.showModal();
+  };
+  const remove=async()=>{
+    setBusy(true);setError('');
+    try {
+      const {deleted}=await request('/api/runs/delete',{method:'POST',body:{ids:targets.map(r=>r.id),mode}});
+      setChecked([]);dialog.current.close();onDeleted(deleted,mode);
+    } catch(e){setError(e.message);}
+    finally{setBusy(false);}
+  };
+  const management={
+    header:html`<input type="checkbox" aria-label="全选可删除实验" disabled=${!available.length}
+      checked=${available.length>0&&chosen.length===available.length}
+      onChange=${e=>setChecked(e.target.checked?available.map(r=>r.id):[])}/>`,
+    row:r=>html`<div class="run-management">
+      <input type="checkbox" aria-label=${'选择 '+r.name} disabled=${!eligible(r)} checked=${eligible(r)&&checked.includes(r.id)}
+        onChange=${e=>setChecked(e.target.checked?[...checked,r.id]:checked.filter(id=>id!==r.id))}/>
+      <button class="icon-button" disabled=${!eligible(r)} title=${eligible(r)?'删除实验':'请先停止训练或等待操作完成'}
+        aria-label=${'删除 '+r.name} onClick=${()=>openDelete([r])}><${Icon} name="trash" size=${16}/></button>
+    </div>`
+  };
+  const confirmation=html`<dialog class="delete-dialog" ref=${dialog} aria-labelledby="delete-title" onCancel=${e=>{if(busy)e.preventDefault();}}>
+    <h2 id="delete-title">删除 ${targets.length} 个实验？</h2>
+    <ul>${targets.map(r=>html`<li key=${r.id}>${r.name} · ${r.id}</li>`)}</ul>
+    <p>删除后无法在 Studio 中查看或续训。删除短试跑记录可能需要重新试跑。</p>
+    <label><input type="radio" name="delete-mode" checked=${mode==='record'} disabled=${busy} onChange=${()=>setMode('record')}/>仅删除记录，保留所有文件</label>
+    <label><input type="radio" name="delete-mode" checked=${mode==='purge'} disabled=${busy} onChange=${()=>setMode('purge')}/>彻底删除记录、日志、检查点和导出文件</label>
+    ${mode==='purge'&&html`<strong>文件无法恢复。已另行下载的副本不受影响。</strong>`}
+    ${error&&html`<p role="alert">${error}</p>`}
+    <footer><button class="btn" disabled=${busy} onClick=${()=>dialog.current.close()}>取消</button>
+      <button class="btn delete-confirm" disabled=${busy} onClick=${remove}>${busy?'删除中…':mode==='purge'?'确认彻底删除':'确认删除记录'}</button></footer>
+  </dialog>`;
+  return html`<div class="page-enter"><div class="page-heading"><div><h1>我的实验<span class="title-dot">.</span></h1><p>每一次尝试，都有参数、曲线和模型记录。</p></div><button class="btn primary" onClick=${()=>onNew()}><${Icon} name="plus"/>新建训练</button></div><div class="stat-grid three"><${Stat} label="全部实验" value=${state.runs.length} icon="flask"/><${Stat} label="正在运行" value=${state.runs.filter(r=>['running','starting','paused'].includes(r.status)).length} icon="play"/><${Stat} label="已完成" value=${state.runs.filter(r=>r.status==='completed').length} icon="check"/></div><section class="panel"><div class="panel-head experiments-toolbar"><div class="segmented"><button class=${filter==='all'?'active':''} onClick=${()=>setFilter('all')}>全部</button><button class=${filter==='train'?'active':''} onClick=${()=>setFilter('train')}>正式训练</button><button class=${filter==='smoke'?'active':''} onClick=${()=>setFilter('smoke')}>短试跑</button></div><input class="search-input" type="search" placeholder="搜索实验名称" aria-label="搜索实验" value=${search} onInput=${e=>setSearch(e.target.value)}/></div>${runs.length?html`${chosen.length>0&&html`<button class="btn delete-batch" onClick=${()=>openDelete(chosen)}>删除选中实验（${chosen.length}）</button>`}<${RunTable} runs=${runs} onSelect=${onSelect} management=${management}/>`:html`<${Empty} title=${search?'没有找到这个实验':'还没有训练记录'}>从短试跑开始，记录你的第一次尝试。<//>`}</section>${confirmation}${state.runs.filter(r=>r.kind==='train').length>1&&html`<button class="btn compare-entry" onClick=${()=>onCompare(state.runs.find(r=>r.kind==='train'))}><${Icon} name="compare"/>选择两个实验进行比较</button>`}</div>`;
 }
 
 export function Models({state,onSelect,onNew}) {
@@ -41,6 +79,56 @@ export function Overview({state,onNew,onSelect,onEnvironment,onActions}) {
   </div>`;
 }
 
+function ResumeDialog({run,checkpoint,onClose,onStart,busy}) {
+  const dialog=useRef(null);
+  const [input,setInput]=useState(String(run.config.iterations));
+  useEffect(()=>{dialog.current.showModal();},[]);
+  const count=Number(input);
+  const valid=Number.isInteger(count)&&count>=1&&count<=100000;
+  const completed=checkpoint.iteration+(run.iteration_offset??(run.mode==='real'?1:0));
+  const progress=run.progress;
+  const measured=progress.iteration-(progress.total-run.config.iterations);
+  const estimate=valid&&measured>0&&progress.elapsed_seconds>0
+    ? elapsed(Math.ceil(progress.elapsed_seconds*count/measured)) : '暂无估算';
+  return html`<dialog ref=${dialog} class="resume-dialog" aria-labelledby="resume-title" onClose=${onClose}>
+    <form onSubmit=${e=>{e.preventDefault();if(valid&&!busy)onStart(count);}}>
+      <h2 id="resume-title">从检查点继续训练</h2>
+      <p>${checkpoint.name} · 已完成 ${formatNumber(completed,0)} 轮</p>
+      <label for="additional-iterations">追加轮数</label>
+      <div class="resume-presets">${[500,1000,2000,5000].map(n=>html`
+        <button type="button" class="btn small" aria-pressed=${count===n} onClick=${()=>setInput(String(n))}>+${n}</button>`)}</div>
+      <input id="additional-iterations" type="number" min="1" max="100000" step="1" required
+        aria-describedby="resume-help" value=${input} onInput=${e=>setInput(e.target.value)}/>
+      <small id="resume-help">可输入 1 至 100000 的整数。其他训练参数沿用原实验。</small>
+      <div class="resume-summary" aria-live="polite">
+        <div>预计累计 <b>${valid?formatNumber(completed+count,0)+' 轮':'—'}</b></div>
+        <div>预计耗时 <b>${estimate}</b></div>
+      </div>
+      <small>按原实验的平均速度估算。续训将创建新实验，保留原检查点。</small>
+      <footer><button type="button" class="btn" onClick=${onClose}>取消</button>
+        <button type="submit" class="btn primary" disabled=${busy||!valid}>开始续训</button></footer>
+    </form>
+  </dialog>`;
+}
+
+function CheckpointRecommendation({run,best,selected,onPick}) {
+  if (run.kind!=='train'||run.mode!=='real'||!run.checkpoints?.length) return null;
+  if (!best) return html`<p class="pick-note">至少需要两个检查点各有连续 50 轮完整指标，才能推荐。</p>`;
+  return html`<div class="checkpoint-pick">
+    <div class="pick-main">
+      <b>★ 推荐评估 · 第 ${formatNumber(best.checkpoint.iteration,0)} 轮</b>
+      <span>平均奖励 <strong>${best.reward.toFixed(2)}</strong></span>
+      <span>平均回合 <strong>${best.length.toFixed(1)} 步</strong></span>
+      <span>奖励标准差 <strong>${best.deviation.toFixed(2)}</strong></span>
+      <button class="btn small" disabled=${selected} onClick=${onPick}>${selected?'已选中推荐':'选中推荐'}</button>
+    </div>
+    <details><summary>推荐依据 · 已比较 ${best.count} / ${run.checkpoints.length} 个检查点</summary>
+      按检查点当轮及此前 49 轮的表现排名。平均奖励占 60%，平均回合长度占 25%，奖励稳定性占 15%（标准差越小越好）。
+      每个实验最多保留最近 2000 轮指标，数据不完整的检查点不参与。请结合评估回放判断步态和稳定性。
+    </details>
+  </div>`;
+}
+
 export function RunView({state,run,onNew,onAction,busy,onSelect,onCompare}) {
   const [metric,setMetric]=useState('reward'),[checkpointId,setCheckpointId]=useState(null),[view,setView]=useState('auto'),[follow,setFollow]=useState(true),log=useRef(null);
   useEffect(()=>{setCheckpointId(null);setView('auto');},[run.id]);
@@ -48,8 +136,20 @@ export function RunView({state,run,onNew,onAction,busy,onSelect,onCompare}) {
   const checkpoints=run.checkpoints||[],cp=checkpoints.find(c=>c.id===checkpointId)||checkpoints.at(-1),preview=view==='model'?null:cp;
   const actions=runActions(run,state.environment),last=run.metrics?.at(-1)||{},progress=run.progress||{},total=progress.total||run.config?.iterations||1;
   const percent=Math.min(100,Math.max(0,(progress.iteration||0)/total*100)),operation=run.operation,busyOperation=operation?.status==='running';
-  const act=(a)=>onAction(run.id,a,actionPayload(run,a,cp));
-  return html`<div class="page-enter"><div class="page-heading run-heading"><div><h1>${run.name}</h1><div class="heading-meta"><${Status} run=${run}/><span>${recipeTitle(run,state.recipes)}</span><span class="separator">·</span><span>${dateText(run.created_at)}</span></div></div><div class="heading-actions"><button class="btn" onClick=${()=>onCompare(run)} disabled=${run.kind==='smoke'}><${Icon} name="compare"/>比较实验</button><button class="btn primary" onClick=${()=>onNew(runDraft(run))}><${Icon} name="plus"/>新建训练</button></div></div>
+  const best=recommendCheckpoint(run),pickRef=useRef(null);
+  const selectCheckpoint=c=>{setCheckpointId(c.id);setView('auto');};
+  const [resumeFrom,setResumeFrom]=useState(null);
+  const act=a=>{
+    if(a==='resume'&&run.status!=='paused'&&run.kind==='train'){
+      setResumeFrom({id:run.id,cp});
+      return;
+    }
+    return onAction(run.id,a,actionPayload(run,a,cp));
+  };
+  return html`<div class="page-enter">${resumeFrom?.id===run.id&&html`<${ResumeDialog} run=${run} checkpoint=${resumeFrom.cp}
+    busy=${!!busy||!actions.resume} onClose=${()=>setResumeFrom(null)}
+    onStart=${n=>{setResumeFrom(null);onAction(run.id,'resume',{checkpoint_id:resumeFrom.cp.id,additional_iterations:n});}}/>`}
+    <div class="page-heading run-heading"><div><h1>${run.name}</h1><div class="heading-meta"><${Status} run=${run}/><span>${recipeTitle(run,state.recipes)}</span><span class="separator">·</span><span>${dateText(run.created_at)}</span></div></div><div class="heading-actions"><button class="btn" onClick=${()=>onCompare(run)} disabled=${run.kind==='smoke'}><${Icon} name="compare"/>比较实验</button><button class="btn primary" onClick=${()=>onNew(runDraft(run))}><${Icon} name="plus"/>新建训练</button></div></div>
     ${run.kind==='smoke'&&html`<div class="notice smoke-note"><${Icon} name="info"/><span>这是 <b>5 轮环境短试跑</b>，用于检查训练链路。完成后，可以使用相同配方和动作目标开始正式训练。</span>${run.status==='completed'&&html`<button class="text-button" onClick=${()=>onNew(runDraft(run))}>开始正式训练 →</button>`}</div>`}
     ${run.error&&html`<div class="notice red" role="alert"><${Icon} name="alert"/><span>${run.error}</span></div>`}
     <div class="stat-grid"><${Stat} label="迭代进度" value=${formatNumber(progress.iteration||0,0)} unit=${`/ ${formatNumber(total,0)}`} icon="flask" sub="计划训练轮数，不代表动作掌握程度"/><${Stat} label="已运行" value=${elapsed(progress.elapsed_seconds)} icon="clock" sub=${run.status==='paused'?'任务已暂停，计算资源仍保留':['starting','running','stopping'].includes(run.status)?'任务在服务端运行，关闭网页可继续':'本次任务已结束，记录已保存'}/><${Stat} label="平均奖励" value=${formatNumber(last.reward,2)} icon="chart" sub=${run.mode==='demo'?'演示指标，仅用于体验界面':'来自训练日志，不等同于真机表现'}/><${Stat} label="已保存检查点" value=${checkpoints.length} unit="个" icon="box" sub=${checkpoints.length?`最新：第 ${checkpoints.at(-1).iteration} 轮`:'首次保存后可评估和导出'}/></div>
@@ -62,7 +162,9 @@ export function RunView({state,run,onNew,onAction,busy,onSelect,onCompare}) {
       ${run.parent_id&&html`<button class="text-button" onClick=${()=>onSelect(run.parent_id)}><${Icon} name="link" size=${14}/>查看来源实验</button>`}<div class="control-note"><${Icon} name="info" size=${15}/><span>暂停保留进程；停止后需要从已有检查点继续。</span></div>
     </aside></div>
     <section class="panel curve-panel"><div class="panel-head"><div><h2>练习的轨迹</h2><span class="muted small-copy">${run.mode==='demo'?'演示指标 · 不代表训练结果':'由训练日志记录'}</span></div><select aria-label="选择训练曲线" value=${metric} onChange=${e=>setMetric(e.target.value)}><option value="reward">平均奖励</option><option value="episode_length">回合长度</option><option value="fps">采样速度</option></select></div><${Chart} series=${[{name:run.name,metrics:run.metrics||[]}]} metric=${metric}/><div class="chart-footer"><span><i class="legend-dot"/>${run.name}</span><span>横轴：训练轮数</span></div></section>
-    <section class="panel checkpoint-panel"><div class="panel-head"><div><h2>保存的检查点 <span class="count">${checkpoints.length}</span></h2><span class="muted small-copy">每一个检查点，都是可以回看的练习记录</span></div>${cp&&html`<${Badge}>当前选择：第 ${cp.iteration} 轮<//>`}</div>${checkpoints.length?html`<div class="checkpoint-list">${checkpoints.map(c=>html`<button class=${'checkpoint '+(c.id===cp?.id?'chosen':'')} onClick=${()=>{setCheckpointId(c.id);setView('auto');}}><${Icon} name="box" size=${19}/><b>第 ${formatNumber(c.iteration,0)} 轮</b><small>${c.demo?'演示记录':c.name}</small>${c.video_url&&html`<span class="checkpoint-eval"><${Icon} name="play" size=${11}/>有回放</span>`}</button>`)}</div><div class="checkpoint-actions"><span class="muted small-copy">${cp?.name}</span><div><button class="btn small" disabled=${!actions.evaluate||!!busy} onClick=${()=>act('evaluate')}><${Icon} name="play" size=${14}/>${busyOperation&&operation.kind==='evaluate'?'正在评估…':'评估回放'}</button><button class="btn small" disabled=${!actions.export||!!busy} onClick=${()=>act('export')}><${Icon} name="box" size=${14}/>${run.mode==='demo'?'导出演示记录':'导出模型包'}</button>${cp?.export_url&&html`<button class="btn primary small" onClick=${()=>download(cp.export_url).catch(e=>onAction(null,'error',{message:e.message}))}><${Icon} name="download" size=${14}/>下载${run.mode==='demo'?'记录':'模型包'}</button>`}</div></div>`:html`<div class="empty-inline"><${Icon} name="box"/><span>检查点保存后，会出现在这里。</span></div>`}${operation&&html`<div class=${'operation-strip '+(operation.status==='failed'?'error':'')} aria-live="polite">${operation.status==='running'?html`<span class="spinner"/>`:html`<${Icon} name=${operation.status==='failed'?'alert':'check'} size=${15}/>`}${operation.kind==='evaluate'?'检查点评估':'成果导出'} · ${operation.status==='running'?'正在处理，请稍候':operation.status==='completed'?'已完成':operation.error||'处理失败'}</div>`}</section>
+    <section class="panel checkpoint-panel"><div class="panel-head"><div><h2>保存的检查点 <span class="count">${checkpoints.length}</span></h2><span class="muted small-copy">每一个检查点，都是可以回看的练习记录</span></div>${cp&&html`<${Badge}>当前选择：第 ${cp.iteration} 轮<//>`}</div>${checkpoints.length?html`<${CheckpointRecommendation} run=${run} best=${best} selected=${cp?.id===best?.checkpoint.id}
+      onPick=${()=>{selectCheckpoint(best.checkpoint);pickRef.current?.scrollIntoView({block:'nearest',inline:'center'});}}/>
+      <div class="checkpoint-list">${checkpoints.map(c=>html`<button key=${c.id} ref=${c===best?.checkpoint?pickRef:null} class=${'checkpoint '+(c.id===cp?.id?'chosen':'')} aria-pressed=${c.id===cp?.id} onClick=${()=>selectCheckpoint(c)}>${c===best?.checkpoint?html`<span class="pick-star">★ 推荐</span>`:html`<${Icon} name="box" size=${19}/>`}<b>第 ${formatNumber(c.iteration,0)} 轮</b><small>${c.demo?'演示记录':c.name}</small>${c.video_url&&html`<span class="checkpoint-eval"><${Icon} name="play" size=${11}/>有回放</span>`}</button>`)}</div><div class="checkpoint-actions"><span class="muted small-copy">${cp?.name}</span><div><button class="btn small" disabled=${!actions.evaluate||!!busy} onClick=${()=>act('evaluate')}><${Icon} name="play" size=${14}/>${busyOperation&&operation.kind==='evaluate'?'正在评估…':'评估回放'}</button><button class="btn small" disabled=${!actions.export||!!busy} onClick=${()=>act('export')}><${Icon} name="box" size=${14}/>${run.mode==='demo'?'导出演示记录':'导出模型包'}</button>${cp?.export_url&&html`<button class="btn primary small" onClick=${()=>download(cp.export_url).catch(e=>onAction(null,'error',{message:e.message}))}><${Icon} name="download" size=${14}/>下载${run.mode==='demo'?'记录':'模型包'}</button>`}</div></div>`:html`<div class="empty-inline"><${Icon} name="box"/><span>检查点保存后，会出现在这里。</span></div>`}${operation&&html`<div class=${'operation-strip '+(operation.status==='failed'?'error':'')} aria-live="polite">${operation.status==='running'?html`<span class="spinner"/>`:html`<${Icon} name=${operation.status==='failed'?'alert':'check'} size=${15}/>`}${operation.kind==='evaluate'?'检查点评估':'成果导出'} · ${operation.status==='running'?'正在处理，请稍候':operation.status==='completed'?'已完成':operation.error||'处理失败'}</div>`}</section>
     <details class="panel log-panel"><summary><span><${Icon} name="file"/>训练日志 <span class="count">${run.logs?.length||0}</span></span><${Icon} name="down"/></summary><div class="log-toolbar"><span>原始输出 · 最近记录</span><label><input type="checkbox" checked=${follow} onChange=${e=>setFollow(e.target.checked)}/>跟随日志</label></div><pre ref=${log}>${(run.logs||[]).map(l=>typeof l==='string'?l:JSON.stringify(l)).join(String.fromCharCode(10))||'等待进程输出…'}</pre></details>
   </div>`;
 }

@@ -1,9 +1,9 @@
 export const CONFIG_FIELDS = [
-  {key:'num_envs',label:'并行环境',min:16,max:16384,step:4,help:'同时在仿真中练习的小鸭子数量，需为 4 的倍数。更多环境会占用更多显存。'},
-  {key:'iterations',label:'训练轮数',min:1,max:100000,step:1,help:'计划执行的训练迭代次数，不代表动作学会的百分比。'},
-  {key:'save_interval',label:'保存间隔',min:1,max:10000,step:1,help:'每隔多少轮保存一个可以评估、继续训练的检查点。'},
-  {key:'seed',label:'随机种子',min:0,max:2147483647,step:1,help:'记录随机种子，方便复现实验条件。'},
-  {key:'learning_rate',label:'学习率',min:0.000001,max:0.01,step:'any',help:'每次学习的更新步幅。建议先使用配方默认值。'},
+  {key:'num_envs',label:'并行环境',min:16,max:16384,step:4,help:'同时运行的仿真环境数，须为 4 的倍数。调大后每轮采集更多样本，也会占用更多显存。显存不足时可先调小。'},
+  {key:'iterations',label:'训练轮数',min:1,max:100000,step:1,help:'每轮完成一次采样和策略更新。轮数越多，训练通常越久。可结合奖励曲线和回放判断是否需要继续。'},
+  {key:'save_interval',label:'保存间隔',min:1,max:10000,step:1,help:'每隔多少轮保存一次检查点。例如设为 50，表示每 50 轮保存一次。间隔越短，可回看和续训的节点越多，也更占磁盘。'},
+  {key:'seed',label:'随机种子',min:0,max:2147483647,step:1,help:'控制仿真和训练中的随机序列。对比参数时保持相同种子，检验稳定性时换几个种子重复训练。数值大小不代表随机程度。'},
+  {key:'learning_rate',label:'学习率',min:0.000001,max:0.01,step:'any',help:'控制优化器的初始更新步幅。过大可能使奖励剧烈波动，过小会让学习变慢。建议从配方默认值开始。'},
 ];
 export const FALLBACK_DEFAULTS = {num_envs:2048,iterations:1000,save_interval:50,seed:42,learning_rate:0.001};
 export function defaultsFor(recipe) { return {...FALLBACK_DEFAULTS,...recipe?.defaults}; }
@@ -155,4 +155,30 @@ export function filterPretrained(models=[],{query='',category='全部',source='a
     const text=[model.title,model.description,model.category,model.servos,model.source_label,model.author,model.version,...(model.tags||[])].filter(value=>typeof value==='string').join(' ').toLocaleLowerCase();
     return (category==='全部'||category===model.category)&&(source==='all'||source===model.source_kind)&&terms.every(term=>text.includes(term));
   });
+}
+
+// Compare within one real training run. Ranks keep differently scaled metrics comparable.
+export function recommendCheckpoint(run) {
+  if (run.mode !== 'real' || run.kind !== 'train') return null;
+  const metrics = new Map((run.metrics || []).map(m => [m.iteration, m]));
+  const candidates = [];
+  for (const checkpoint of run.checkpoints || []) {
+    const rows = Array.from({length:50}, (_, i) => metrics.get(checkpoint.iteration - i));
+    if (!rows.every(m => Number.isFinite(m?.reward) && Number.isFinite(m?.episode_length))) continue;
+    const mean = fn => rows.reduce((sum,m) => sum + fn(m), 0) / rows.length;
+    const reward = mean(m => m.reward);
+    candidates.push({checkpoint, reward, length:mean(m => m.episode_length),
+      deviation:Math.sqrt(mean(m => (m.reward - reward) ** 2)), score:0});
+  }
+  if (candidates.length < 2) return null;
+  for (const [key,weight,direction] of [['reward',60,1],['length',25,1],['deviation',15,-1]]) {
+    candidates.sort((a,b) => direction * (a[key] - b[key]));
+    let rank = 0;
+    candidates.forEach((item,i) => {
+      if (i && item[key] !== candidates[i-1][key]) rank = i;
+      item.score += weight * rank;
+    });
+  }
+  candidates.sort((a,b) => b.score-a.score || b.reward-a.reward || b.checkpoint.iteration-a.checkpoint.iteration);
+  return {...candidates[0], count:candidates.length};
 }

@@ -226,3 +226,19 @@ test('pretrained search combines actual source and category without making recip
   assert.deepEqual(feature('filterPretrained')(models,{query:'unknown'}),[]);
   assert.equal(models.length,3);
 });
+
+test('checkpoint ranking uses complete windows and favors stable rewards and longer episodes', () => {
+  const run={mode:'real',kind:'train',checkpoints:[49,99,149].map(iteration=>({iteration})),
+    metrics:Array.from({length:150},(_,iteration)=>({iteration,reward:iteration<50?10:iteration<100?10+(-1)**iteration:5,episode_length:100}))};
+  const pick=()=>state.recommendCheckpoint(run);
+  assert.equal(pick().checkpoint.iteration,49);
+  run.metrics[70].episode_length=200;
+  assert.equal(pick().checkpoint.iteration,99);
+  run.metrics[70].reward=null;
+  assert.equal(pick().count,2);
+  assert.equal(pick().checkpoint.iteration,49);
+  assert.equal(state.recommendCheckpoint({...run,mode:'demo'}),null);
+  assert.equal(state.recommendCheckpoint({...run,kind:'smoke'}),null);
+  run.metrics.shift();
+  assert.equal(pick(),null);
+});

@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -230,6 +231,51 @@ class StudioService:
         if self._active is not None:
             raise StudioError("已有任务占用训练资源；暂停任务仍占用资源。", 409)
 
+    def delete_runs(self, payload):
+        if not isinstance(payload, dict) or set(payload) != {"ids", "mode"}:
+            raise StudioError("请指定实验和删除方式")
+        ids, mode = payload["ids"], payload["mode"]
+        if (mode not in ("record", "purge") or not isinstance(ids, list) or not ids
+                or not all(isinstance(i, str) for i in ids) or len(set(ids)) != len(ids)):
+            raise StudioError("实验列表或删除方式无效")
+        with self._condition:
+            plan = []
+            for rid in ids:
+                folder = self._run_dir(rid)
+                run = self._get(rid)
+                if (rid == self._active or run["status"] not in TERMINAL
+                        or run.get("operation", {}).get("status") == "running"):
+                    raise StudioError("训练、暂停、评估或导出中的实验不能删除", 409)
+                if folder.resolve() != folder or not (folder / "run.json").is_file():
+                    raise StudioError("实验目录异常，已阻止删除", 409)
+                logs = None
+                if mode == "purge":
+                    if any(r.get("parent_id") == rid and r["status"] in ACTIVE for r in self._runs.values()):
+                        raise StudioError("正在续训的实验依赖该检查点", 409)
+                    if run.get("engine_log_dir"):
+                        logs = Path(run["engine_log_dir"])
+                        expected = self.training_root / "logs" / "rsl_rl" / experiment_for(run)
+                        if (run["mode"] != "real" or logs.parent != expected or logs.resolve() != logs
+                                or not logs.name.endswith("_studio_" + rid)):
+                            raise StudioError("训练日志路径与实验不匹配，已阻止清理", 409)
+                plan.append((rid, folder, logs))
+
+            deleted = []
+            for rid, folder, logs in plan:
+                try:
+                    if mode == "record":
+                        (folder / "run.json").rename(folder / "archived.json")
+                    else:
+                        if logs and logs.exists():
+                            shutil.rmtree(logs)
+                        shutil.rmtree(folder)
+                except OSError as exc:
+                    raise StudioError(f"清理 {rid} 失败，已删除 {len(deleted)} 条，部分文件可能已移除：{exc}", 409) from exc
+                del self._runs[rid]
+                self._checkpoint_observations.pop(rid, None)
+                deleted.append(rid)
+            return {"deleted": deleted}
+
     def create_run(self, payload, *, parent=None, checkpoint=None):
         if not isinstance(payload, dict) or set(payload) - {"name", "recipe_id", "kind", "config", "profile", "skill", "overrides"}:
             raise StudioError("任务请求包含未知字段或格式无效")
@@ -255,7 +301,10 @@ class StudioService:
                                             for r in self._runs.values()):
                 raise StudioError("请先用同一配方、动作目标、随机种子、学习率和鸭子档案完成 64 环境、5 轮短试跑。", 409)
             run_id = uuid.uuid4().hex[:12]
-            start_iteration = checkpoint["iteration"] if checkpoint else 0
+            # RSL-RL resumes at the saved zero-based index, reusing that index.
+            start_iteration = 0
+            if checkpoint:
+                start_iteration = checkpoint["iteration"] + parent.get("iteration_offset", int(self.mode == "real"))
             run = {"id": run_id, "name": name.strip(), "recipe_id": recipe_id, "task_id": recipe["task_id"],
                    "kind": kind, "mode": self.mode, "status": "starting", "phase": "启动子进程",
                    "created_at": now(), "updated_at": now(), "config": config,
@@ -270,6 +319,8 @@ class StudioService:
             if parent:
                 run["parent_id"] = parent["id"]
                 run["resume_checkpoint_id"] = checkpoint["id"]
+                if self.mode == "real":
+                    run["iteration_offset"] = start_iteration - checkpoint["iteration"] + 1
             if profile is not None:
                 run["profile"] = profile
                 run["profile_summary"] = {"applied_to_physics": False, "schema": profile["schema"],
@@ -375,7 +426,7 @@ class StudioService:
         data = parse_metric(line)
         if data:
             if "iteration" in data:
-                run["progress"]["iteration"] = data["iteration"]
+                run["progress"]["iteration"] = data["iteration"] + run.get("iteration_offset", 1)
                 run["metrics"].append({"iteration": data["iteration"]})
             if run["metrics"]:
                 run["metrics"][-1].update(data)
@@ -585,9 +636,17 @@ class StudioService:
                 return self._public(run)
             if run["status"] not in TERMINAL:
                 raise StudioError("当前任务无法恢复", 409)
-            checkpoint = self._checkpoint(run, payload)
+            if not isinstance(payload, dict):
+                raise StudioError("续训参数格式无效")
+            options = payload.copy()
+            config = run["config"].copy()
+            if "additional_iterations" in options:
+                if run["kind"] != "train":
+                    raise StudioError("短试跑固定为 5 轮，不能自定义续训轮数")
+                config["iterations"] = options.pop("additional_iterations")
+            checkpoint = self._checkpoint(run, options)
             return self.create_run({"name": run["name"][:95] + " · 续训", "recipe_id": run["recipe_id"], "kind": run["kind"],
-                                    "config": run["config"], "profile": run.get("profile"), "skill": run.get("skill"),
+                                    "config": config, "profile": run.get("profile"), "skill": run.get("skill"),
                                     "overrides": run.get("overrides") or {}}, parent=run, checkpoint=checkpoint)
 
     def _terminate(self, child):

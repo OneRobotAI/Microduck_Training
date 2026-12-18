@@ -430,6 +430,22 @@ class ServiceTests(unittest.TestCase):
         self.assertNotEqual(resumed["id"], run["id"])
         self.assertEqual(resumed["parent_id"], run["id"])
 
+    def test_resume_custom_iterations_from_selected_checkpoint(self):
+        smoke = self.complete_smoke()
+        with self.assertRaises(StudioError):
+            self.service.resume(smoke["id"], {"checkpoint_id": smoke["checkpoints"][0]["id"], "additional_iterations": 20})
+        first = self.create(kind="train", config={"iterations": 4, "save_interval": 2})
+        run = wait_for(self.service, first["id"], lambda r: r["status"] == "completed")
+        cp = run["checkpoints"][0]
+        for n in (0, -1, 100001, True, 2.5, "5", None):
+            with self.assertRaises(StudioError):
+                self.service.resume(run["id"], {"checkpoint_id": cp["id"], "additional_iterations": n})
+        child = self.service.resume(run["id"], {"checkpoint_id": cp["id"], "additional_iterations": 3})
+        child = wait_for(self.service, child["id"], lambda r: r["status"] == "completed")
+        self.assertEqual(child["config"], dict(run["config"], iterations=3))
+        self.assertEqual(child["progress"]["iteration"], cp["iteration"] + 3)
+        self.assertEqual(self.service.get_run(run["id"])["config"]["iterations"], 4)
+
     def test_completed_smoke_is_never_resumed_as_formal_training(self):
         run = self.complete_smoke()
         resumed = self.service.resume(run["id"], {"checkpoint_id": run["checkpoints"][-1]["id"]})

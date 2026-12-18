@@ -5,3 +5,5 @@ state/
 node_modules/
 package-lock.json
 browser-check-output/
+
+.real-state/
