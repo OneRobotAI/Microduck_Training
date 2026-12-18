@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from .config import StudioError
-from . import robots
+from . import robots, choreography
 
 
 _robot_lock = threading.Lock()
@@ -31,6 +31,30 @@ def robot_data(root, kind, folder=None):
                 capture_output=True, check=True, timeout=90).stdout
         except (OSError, subprocess.SubprocessError):
             raise StudioError("机械模型生成失败，请检查 robot_walk.xml、网格和训练环境依赖", 503) from None
+
+
+def choreograph(service, payload):
+    try:
+        spec = choreography.plan(payload.get("prompt"), payload.get("previous"))
+    except ValueError as exc:
+        raise StudioError(str(exc)) from None
+    root = service.training_root
+    key = payload.get("robot_id")
+    folder = robots.lookup(service, key)[0] if key else root / "src/mjlab_microduck/robot/microduck"
+    python = root / ".venv/bin/python"
+    if not python.is_file():
+        python = root / ".venv/Scripts/python.exe"
+    with _robot_lock:
+        try:
+            proc = subprocess.run([str(python), str(Path(choreography.__file__)), str(root),
+                                   str(folder / "robot_walk.xml")], input=json.dumps(spec).encode(),
+                                  capture_output=True, check=True, timeout=30)
+            result = json.loads(proc.stdout)
+        except (OSError, subprocess.SubprocessError, ValueError):
+            raise StudioError("编舞需要可用的本地 MuJoCo 训练环境和行走模型", 503) from None
+    if "error" in result:
+        raise StudioError(result["error"])
+    return dict(result, robot_id=key)
 
 
 def safe_file(root, relative):
@@ -241,6 +265,8 @@ def create_server(service, host="127.0.0.1", port=8093, *, web_root=None, shared
                         raise StudioError("STEP 文件大小需在 50 MB 以内", 413)
                     return self._json(201, robots.convert(service, self.rfile.read(int(length))))
                 payload = self._payload()
+                if path == "/api/choreography":
+                    return self._json(200, choreograph(service, payload))
                 if path == "/api/robot/build":
                     return self._json(201, robots.convert(service, payload))
                 if path == "/api/catalog/refresh":

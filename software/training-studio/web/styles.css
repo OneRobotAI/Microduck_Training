@@ -988,3 +988,20 @@ main { flex: 1; width: 100%; min-width: 0; padding: 24px; margin: 0 auto; }
 .cad-row b,.cad-row select{margin-right:auto}
 .cad-row input{width:100px}
 .cad-scroll{max-height:320px;overflow:auto;margin-bottom:14px}
+
+.teach-grid{display:grid;grid-template-columns:minmax(300px,2fr) minmax(390px,3fr);gap:18px;align-items:start}
+.teach-input,.teach-output,.teach-empty{padding:22px;min-width:0}
+.teach-input{display:grid;gap:14px}
+.teach-input label{display:grid;gap:8px;font-weight:600}
+.teach-input textarea,.teach-input select,.teach-example,.teach-part{font:inherit;color:inherit;background:var(--page);border:1px solid var(--line);border-radius:10px;padding:12px;width:100%;text-align:left;line-height:1.6}
+.teach-input textarea{resize:vertical;font-weight:400}
+.teach-tools,.teach-controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.teach-controls{margin:14px 0 20px;font-variant-numeric:tabular-nums}
+.teach-controls input{flex:1;min-width:90px;accent-color:#22d3ee}
+.teach-part{display:grid;grid-template-columns:64px 1fr;margin-top:9px;font-size:14px}
+.teach-part span:first-child,.teach-part small,.teach-input p,.teach-empty p{color:var(--muted);line-height:1.7}
+.teach-part small{display:block}
+.teach-part.active,.teach-example:hover,.teach-part:hover{border-color:#22d3ee;background:#123449;color:#7ceafa}
+.teach-empty{min-height:400px;display:grid;align-content:center;justify-items:center;gap:15px;text-align:center}
+.teach-input [role=alert]{color:#ffba80}
+@media(max-width:930px){.teach-grid{grid-template-columns:1fr}}
