@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from .config import StudioError
-from . import robots, choreography
+from . import robots, choreography, language, exploration
 
 
 _robot_lock = threading.Lock()
@@ -34,8 +34,16 @@ def robot_data(root, kind, folder=None):
 
 
 def choreograph(service, payload):
+    mode = payload.get("mode", "auto")
+    if mode not in ("auto","explore","imitate"):
+        raise StudioError("未知教学模式")
+    if mode == "explore" or (mode == "auto" and re.search("倒立|头朝下|头撑地|头顶地|起身|恢复站立|站起来|爬起来|站回去", str(payload.get("prompt")))):
+        return exploration.select_goal(payload)
     try:
-        spec = choreography.plan(payload.get("prompt"), payload.get("previous"))
+        if payload.get("model") or payload.get("provider", "template") != "template":
+            spec = language.interpret(payload.get("model"), payload.get("prompt"), payload.get("previous"), payload)
+        else:
+            spec = choreography.plan(payload.get("prompt"), payload.get("previous"))
     except ValueError as exc:
         raise StudioError(str(exc)) from None
     root = service.training_root
@@ -54,7 +62,8 @@ def choreograph(service, payload):
             raise StudioError("编舞需要可用的本地 MuJoCo 训练环境和行走模型", 503) from None
     if "error" in result:
         raise StudioError(result["error"])
-    return dict(result, robot_id=key)
+    result["robot_id"] = key
+    return result
 
 
 def safe_file(root, relative):
@@ -241,6 +250,16 @@ def create_server(service, host="127.0.0.1", port=8093, *, web_root=None, shared
                     return self._json(200, service.resources())
                 if path == "/api/schema":
                     recipe = (parse_qs(parsed.query).get("recipe") or [None])[0]
+                    query = parse_qs(parsed.query)
+                    task = query.get("task", [None])[0]
+                    if task:
+                        try:
+                            hold = float(query.get("hold", [.5])[0])
+                        except ValueError:
+                            raise StudioError("倒立保持时间无效") from None
+                        if not .2 <= hold <= 3:
+                            raise StudioError("倒立保持时间超出范围")
+                        return self._json(200, service.schema(recipe, task, hold))
                     return self._json(200, service.schema(recipe))
                 match = re.fullmatch(r"/api/runs/([a-f0-9]{12})", path)
                 if match:
@@ -265,8 +284,14 @@ def create_server(service, host="127.0.0.1", port=8093, *, web_root=None, shared
                         raise StudioError("STEP 文件大小需在 50 MB 以内", 413)
                     return self._json(201, robots.convert(service, self.rfile.read(int(length))))
                 payload = self._payload()
+                if path == "/api/choreography/test":
+                    language.interpret(payload.get("model"), "只点头一次，持续 3 秒", settings=payload)
+                    return self._json(200, {"ok":True})
+                if path == "/api/choreography/models":
+                    return self._json(200, {"models":language.models()})
                 if path == "/api/choreography":
-                    return self._json(200, choreograph(service, payload))
+                    clip = choreograph(service, payload)
+                    return self._json(200, dict(clip, motion=service.remember_motion(clip)))
                 if path == "/api/robot/build":
                     return self._json(201, robots.convert(service, payload))
                 if path == "/api/catalog/refresh":

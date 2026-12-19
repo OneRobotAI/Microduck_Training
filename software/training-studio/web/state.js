@@ -28,6 +28,8 @@ export function skillSummary(skill) {
   return `${skill.support_side==='right'?'右':'左'}脚支撑 · ${skill.support_side==='right'?'左':'右'}脚抬高 ${formatNumber(metersToCm(skill.lift_height_m),2)} cm · 保持 ${formatNumber(skill.hold_seconds,1)} 秒`;
 }
 export function recipeTitle(value, recipes=[]) {
+  if(value?.motion?.goal)return 'HD1910 自主探索';
+  if(value?.motion)return 'HD1910 动作跟踪';
   const id=typeof value==='string'?value:value?.recipe_id||value?.id;
   return recipes.find(r=>r.id===id)?.title||value?.title||value?.recipe_title||({'hd1910-standup':'HD1910 独立起立','hd1910-velstand':'HD1910 行走与倒地恢复','hd1910-flat':'HD1910 平地行走','hd1910-rough':'HD1910 起伏地形','hd1910-single-leg':'HD1910 单脚平衡'}[id])||id||'训练配方';
 }
@@ -50,7 +52,7 @@ export function filterRecipes(recipes=[],{query='',category='全部'}={}) {
   return recipes.filter(recipe=>{const catalog=recipeCatalog(recipe),text=[recipeTitle(recipe),recipe.description||'',catalog.category,...catalog.tags].join(' ').toLocaleLowerCase();return (category==='全部'||catalog.category===category)&&terms.every(term=>text.includes(term));});
 }
 export function runDraft(run) {
-  return {recipe_id:run.recipe_id,config:run.kind==='smoke'?{seed:run.config.seed,learning_rate:run.config.learning_rate}:{...run.config},profile:run.profile,kind:run.kind==='smoke'&&run.status==='completed'?'train':'smoke',...(run.skill?{skill:{...run.skill}}:{}),...(run.overrides&&Object.keys(run.overrides).length?{overrides:{...run.overrides}}:{})};
+  return {...(run.motion?{motion:run.motion}:{}),...(run.robot_id?{robot_id:run.robot_id}:{}),recipe_id:run.recipe_id,config:run.kind==='smoke'?{seed:run.config.seed,learning_rate:run.config.learning_rate}:{...run.config},profile:run.profile,kind:run.kind==='smoke'&&run.status==='completed'?'train':'smoke',...(run.skill?{skill:{...run.skill}}:{}),...(run.overrides&&Object.keys(run.overrides).length?{overrides:{...run.overrides}}:{})};
 }
 export function evaluationStats(result, demo=false) {
   if(demo||!Number.isInteger(result?.trials)||result.trials<=0||!Number.isInteger(result?.successes)||result.successes<0||result.successes>result.trials)return null;
@@ -78,10 +80,11 @@ export function normalizeOverrides(schema, values) {
     if(param.type==='number') {
       const n=Number(raw);
       if(raw===''||raw===null||raw===undefined||!Number.isFinite(n)||n<param.min||n>param.max||(param.integer&&!Number.isInteger(n))) { errors[key]=param.integer?`请输入 ${param.min}–${param.max} 的整数`:`请输入 ${param.min}–${param.max} 之间的数值`; continue; }
+      if(key.startsWith('goal.')&&Math.abs(n*50-Math.round(n*50))>1e-6){errors[key]='时长需要是 0.02 秒的整数倍';continue;}
       if(n!==Number(param.default))overrides[key]=n;
     } else if(param.type==='range') {
       const lo=Number(raw?.[0]),hi=Number(raw?.[1]);
-      if(!Number.isFinite(lo)||!Number.isFinite(hi)||lo<param.min||hi>param.max||lo>hi) { errors[key]=`下限需不大于上限，且在 ${param.min}–${param.max} 之间`; continue; }
+      if(raw?.[0]===""||raw?.[1]===""||!Number.isFinite(lo)||!Number.isFinite(hi)||lo<param.min||hi>param.max||lo>hi) { errors[key]=`下限需不大于上限，且在 ${param.min}–${param.max} 之间`; continue; }
       if(lo!==Number(param.default?.[0])||hi!==Number(param.default?.[1]))overrides[key]=[lo,hi];
     } else if(param.type==='select') {
       if(!(param.options||[]).some(option=>option.value===raw)) { errors[key]='请选择一个有效选项'; continue; }

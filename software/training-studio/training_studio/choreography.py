@@ -49,7 +49,9 @@ def plan(prompt, previous=None):
     removed = {k for pos, k in hits if re.search(r"(不要|去掉|取消|别|删掉|不做|不想要)(再|做|一个|左右)?$", text[:pos])}
     asked = [k for _, k in hits if k not in removed]
     dance = re.search(r"舞|杰克[逊森]|杰克遜|jackson|迪斯科|disco|\bmj\b", text)
-    if prior and re.search("加上|加个|加一|再加|最后|接着|开头|追加", text) and asked:
+    if prior and text == "保持节奏":
+        actions = prior
+    elif prior and re.search("加上|加个|加一|再加|最后|接着|开头|追加", text) and asked:
         actions = asked + prior if "开头" in text else prior + asked
     elif prior and (removed or slower or faster or bigger or smaller or (not asked and (seconds or tempo))):
         actions = prior

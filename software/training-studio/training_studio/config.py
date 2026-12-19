@@ -259,24 +259,74 @@ PARAM_GROUPS = copy.deepcopy(_PARAM_GROUPS)
 PARAM_BY_KEY = {p["key"]: p for group in PARAM_GROUPS for p in group["params"]}
 
 
-def schema_for(recipe_id):
+def _number(key, label, default, help_text, low=0, high=20, step=.1):
+    return dict(key=key, label=label, default=default, type="number",
+                min=low, max=high, step=step, help=help_text)
+
+
+def motion_groups(task, hold=.5):
+    if task not in ("tracking", "invert", "recover"):
+        raise StudioError("未知动作训练类型")
+    groups = copy.deepcopy(PARAM_GROUPS)
+    by_id = {g["id"]:g for g in groups}
+    randomization = by_id["randomization"]
+    randomization["params"] = [p for p in randomization["params"] if ".push_robot." not in p["key"]]
+    common = {"action_rate_l2","dof_pos_limits","self_collisions"}
+    rewards = []
+    if task == "tracking":
+        common.update(("upright","body_ang_vel","angular_momentum"))
+        rewards.append(_number("env.rewards.motion_tracking.weight","关节轨迹跟踪",12.,
+                              "调高更重视还原每个关节的目标角度，过高可能牺牲站立稳定性。",0,40))
+    else:
+        timing = [_number("goal.stand","站稳时间（秒）",1.,"双脚落地且躯干稳定的连续时长。中断后重新计时。",.2,5,.02),
+                  _number("goal.duration","每次尝试时长（秒）",10,"训练和评估共用的单次时限。时限应给翻身和起身留出时间。",3,30,.02)]
+        prefix = "env.rewards.exploration.params."
+        if task == "invert":
+            timing.insert(0,_number("goal.hold","倒立保持时间（秒）",hold,
+                                    "从头部接触地面且双脚离地的稳定倒置姿态开始连续计时。",.2,3,.02))
+            rewards.extend([
+                _number(prefix+"invert_weight","倒立奖励",1.5,"调高会更积极地尝试翻转躯干，过大可能鼓励快速翻倒。"),
+                _number(prefix+"hold_weight","倒立保持奖励",3.,"奖励稳定倒立和连续保持进度。过高可能推迟起身。")])
+        groups.insert(0,dict(id="timing", title="目标与时长", params=timing))
+        rewards.extend([
+            _number(prefix+"rise_weight","起身奖励",2.,"鼓励躯干升高并恢复直立。倒立任务需先完成保持阶段。"),
+            _number(prefix+"balance_weight","站稳奖励",5.,"奖励双脚着地、躯干直立且速度较低的姿态。"),
+            _number(prefix+"stand_weight","持续站稳奖励",6.,"增加连续站稳的收益，减少站起来后马上跌倒的情况。")])
+    for p in by_id["rewards"]["params"]:
+        if p["key"].split(".")[2] in common:
+            if task != "tracking" and ".self_collisions." in p["key"]:
+                p["default"] = -.1
+            if p["default"] < 0:
+                p["max"] = 0.
+            rewards.append(p)
+    by_id["rewards"]["params"] = rewards
+    return groups
+
+
+def schema_for(recipe_id, task=None, hold=.5):
     if not isinstance(recipe_id, str) or recipe_id not in RECIPE_BY_ID:
         raise StudioError("未知训练配方")
+    if task:
+        if recipe_id != "hd1910-flat":
+            raise StudioError("动作任务需要 HD1910 平地环境")
+        return {"recipe_id":recipe_id, "groups":motion_groups(task, hold)}
     # VelStand has a phase-dependent reward curriculum, unlike the walking schema.
     groups = [] if RECIPE_BY_ID[recipe_id]["task_id"] in ADAPTERS else PARAM_GROUPS
     return {"recipe_id": recipe_id, "groups": copy.deepcopy(groups)}
 
 
-def validate_overrides(overrides):
+def validate_overrides(overrides, task=None):
     if overrides is None:
         return {}
     if not isinstance(overrides, dict):
         raise StudioError("overrides 必须是 JSON 对象")
-    if len(overrides) > len(PARAM_BY_KEY):
+    allowed_params = (PARAM_BY_KEY if not task else
+               {p["key"]:p for g in motion_groups(task) for p in g["params"]})
+    if len(overrides) > len(allowed_params):
         raise StudioError("overrides 参数过多")
     result = {}
     for key, value in overrides.items():
-        spec = PARAM_BY_KEY.get(key) if isinstance(key, str) else None
+        spec = allowed_params.get(key) if isinstance(key, str) else None
         if spec is None:
             raise StudioError(f"未知训练参数：{key!r}")
         kind = spec["type"]
@@ -285,6 +335,8 @@ def validate_overrides(overrides):
                 raise StudioError(f"{spec['label']} 必须是有限数字")
             if not spec["min"] <= value <= spec["max"]:
                 raise StudioError(f"{spec['label']} 必须在 {spec['min']}–{spec['max']} 之间")
+            if key.startswith("goal.") and abs(value*50-round(value*50)) > 1e-6:
+                raise StudioError("时长需要是 0.02 秒的整数倍")
             if spec.get("integer"):
                 if isinstance(value, float) and not value.is_integer():
                     raise StudioError(f"{spec['label']} 必须是整数")

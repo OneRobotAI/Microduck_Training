@@ -19,7 +19,7 @@ def experiment_for(run):
 
 
 def train_overrides(run):
-    result = dict(run.get("overrides") or {})
+    result = {k:v for k,v in (run.get("overrides") or {}).items() if not k.startswith("goal.")}
     skill = validate_skill(run.get("recipe_id"), run.get("skill"))
     if skill is not None:
         result["env.commands.twist.support_side"] = skill["support_side"]

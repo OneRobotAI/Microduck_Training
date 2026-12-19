@@ -151,6 +151,10 @@ def engine_command(argv, task):
 
 
 if __name__ == "__main__":
+    motion = None
+    if sys.argv[1] == "--motion":
+        motion = Path(sys.argv[2])
+        del sys.argv[1:3]
     if sys.argv[1] == "--robot":
         import mjlab_microduck.tasks  # populate registry before resolving the robot
         from mjlab_microduck.robot import microduck_constants as constants
@@ -164,8 +168,23 @@ if __name__ == "__main__":
             raise SystemExit("当前任务未使用自定义行走模型")
         mass = spec_fn().compile().body_mass.sum()
         print(f"Studio robot {constants.MICRODUCK_WALK_XML.parent.name} mass={mass:.7f}", flush=True)
-    else:
+    elif not motion:
         register(sys.argv[3] if sys.argv[1] == "-m" else sys.argv[2])
+    if motion:
+        import mjlab_microduck.tasks
+        import motion_task
+        i = 3 if sys.argv[1] == "-m" else 2
+        if sys.argv[i] != motion_task.BASE:
+            raise SystemExit("Motion tracking requires the flat robot")
+        import json
+        clip = json.loads(motion.read_text())
+        if clip.get("goal"):
+            import exploration_task
+            exploration_task.install(clip)
+            sys.argv[i] = exploration_task.TASK
+        else:
+            motion_task.install(motion)
+            sys.argv[i] = motion_task.TASK
     # Forward only Studio's four trusted entry points, preserving their argument parsers.
     if sys.argv[1] == "-m" and sys.argv[2] in ("mjlab_microduck.studio_train", "mjlab_microduck.studio_contract"):
         sys.argv = sys.argv[2:]

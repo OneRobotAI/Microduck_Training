@@ -82,7 +82,7 @@ def main():
         from .official_task import ADAPTERS
     else:
         from official_task import ADAPTERS
-    parser.add_argument("task_id", choices=(*ADAPTERS, "Mjlab-Velocity-Flat-MicroDuck-HD1910", "Mjlab-Velocity-Rough-MicroDuck-HD1910", balance_task, "Mjlab-StandUp-Flat-MicroDuck-HD1910", "Mjlab-VelStand-Rough-MicroDuck-HD1910"))
+    parser.add_argument("task_id", choices=("Mjlab-StudioExplore-Flat-MicroDuck-HD1910", "Mjlab-StudioMotion-Flat-MicroDuck-HD1910", *ADAPTERS, "Mjlab-Velocity-Flat-MicroDuck-HD1910", "Mjlab-Velocity-Rough-MicroDuck-HD1910", balance_task, "Mjlab-StandUp-Flat-MicroDuck-HD1910", "Mjlab-VelStand-Rough-MicroDuck-HD1910"))
     parser.add_argument("--checkpoint-file", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--steps", type=int, default=250)
@@ -109,6 +109,14 @@ def main():
         raise RuntimeError("Real evaluation requires CUDA")
     configure_torch_backends()
     args.output_dir.mkdir(parents=True, exist_ok=True)
+    tracking = args.task_id == "Mjlab-StudioMotion-Flat-MicroDuck-HD1910"
+    exploring = args.task_id == "Mjlab-StudioExplore-Flat-MicroDuck-HD1910"
+    if exploring:
+        import exploration_task as goal
+        args.steps = goal.STEPS
+    if tracking:
+        import motion_task
+        args.steps = round(motion_task.CLIP["spec"]["duration"] * 50)
     cfg = load_env_cfg(args.task_id, play=True)
     # Actuators sample voltage/resistance when the environment is constructed.
     # Seeding only the later trial resets cannot reproduce that initial physics.
@@ -162,6 +170,29 @@ def main():
                                                   "elevation_deg": cfg.viewer.elevation,
                                                   "azimuth_deg": cfg.viewer.azimuth},
                                note="Eight seeded complete-cycle attempts; success requires hold and return. Simulation only, not hardware validation.")
+            elif exploring:
+                obs = env.get_observations()
+                best = torch.zeros(2, device=raw_env.device)
+                for step in range(args.steps):
+                    obs, _, done, _ = env.step(policy(obs))
+                    if bool(done.any()):
+                        break
+                    best = torch.maximum(best, goal.progress(raw_env)[0,2:])
+                summary = dict(exploration=True, success=bool(best[1]>=goal.STAND),
+                               inverted_seconds=0 if goal.RECOVER else round(best[0].item()*raw_env.step_dt,3),
+                               standing_seconds=round(best[1].item()*raw_env.step_dt,3),
+                               steps=step+1, requested_steps=args.steps)
+            elif tracking:
+                obs = env.get_observations()
+                samples = []
+                for _ in range(args.steps):
+                    obs, _, done, _ = env.step(policy(obs))
+                    if bool(done.any()):
+                        break
+                    samples.append(motion_task.errors(raw_env).abs().mean())
+                summary = dict(steps=len(samples), requested_steps=args.steps,
+                               continuous_seconds=round(len(samples)*raw_env.step_dt, 3),
+                               joint_mae_deg=round(math.degrees(torch.stack(samples).mean().item()),3) if samples else None)
             else:
                 summary = bounded_rollout(env, policy, args.steps)
                 summary["note"] = "Single bounded rollout; this is not hardware validation."

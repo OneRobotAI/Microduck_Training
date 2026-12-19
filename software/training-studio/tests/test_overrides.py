@@ -175,3 +175,27 @@ class EngineSchemaTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class TaskControlsTests(unittest.TestCase):
+    def test_motion_parameters(self):
+        for task,count in [('invert',29),('recover',26),('tracking',25)]:
+            params={p["key"]:p for group in config.schema_for("hd1910-flat",task,.72)["groups"]
+                    for p in group["params"]}
+            self.assertEqual(len(params),count)
+            self.assertNotIn("env.rewards.track_linear_velocity.weight",params)
+            self.assertNotIn("env.events.push_robot.params.velocity_range.x",params)
+            if task=="invert":
+                self.assertEqual(params["goal.hold"]["default"],.72)
+            config.validate_overrides({k:p["default"] for k,p in params.items()},task)
+            with self.assertRaises(StudioError):
+                config.validate_overrides({"env.rewards.pose.weight":2.},task)
+
+    def test_time_and_goal_validation(self):
+        for task,params in [(None,{"goal.hold":.5}),("recover",{"goal.hold":.5}),
+                            ("invert",{"goal.hold":.51}),("tracking",{"goal.duration":6}),
+                            ("invert",{"env.rewards.action_rate_l2.weight":.2})]:
+            with self.assertRaises(StudioError):
+                config.validate_overrides(params,task)
+        key="env.rewards.exploration.params.rise_weight"
+        values=config.validate_overrides({"goal.stand":.6,key:4},"invert")
+        self.assertEqual(commands.train_overrides({"recipe_id":"hd1910-flat","overrides":values}),{key:4})

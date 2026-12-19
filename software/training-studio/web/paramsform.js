@@ -62,7 +62,8 @@ function initialValues(schema, overrides) {
   return values;
 }
 
-export function ParamsFields({recipeId, overrides, onChange}) {
+export function ParamsFields({recipeId, motion, overrides, onChange}) {
+  const [loadError,setLoadError]=useState('');
   const [schema, setSchema] = useState(null);
   const [values, setValues] = useState({});
   const [errors, setErrors] = useState({});
@@ -72,17 +73,22 @@ export function ParamsFields({recipeId, overrides, onChange}) {
   useEffect(() => {
     let live = true;
     const controller = new AbortController();
-    setSchema(null);
-    request(`/api/schema?recipe=${encodeURIComponent(recipeId)}`, {signal: controller.signal})
+    setSchema(null);setLoadError('');
+    const query=new URLSearchParams({recipe:recipeId});
+    if(motion){
+      query.set('task',motion.goal||'tracking');
+      if(motion.goal==='invert')query.set('hold',motion.hold);
+    }
+    request(`/api/schema?${query}`, {signal: controller.signal})
       .then(data => {
         if (!live) return;
         setSchema(data);
         setValues(initialValues(data, saved.current));
         setErrors({});
       })
-      .catch(() => { if (live) setSchema(null); });
+      .catch(e => { if (live) setLoadError(e.message); });
     return () => { live = false; controller.abort(); };
-  }, [recipeId]);
+  }, [recipeId,motion?.id]);
 
   const activeTip = useRef(null);
   const hide = () => {
@@ -117,8 +123,9 @@ export function ParamsFields({recipeId, overrides, onChange}) {
       window.removeEventListener('scroll', hide, true);
       window.removeEventListener('resize', hide);
     };
-  }, [recipeId]);
+  }, [recipeId,motion?.id]);
 
+  if(loadError)return html`<div role="alert" class="notice red">训练参数未加载 · ${loadError}</div>`;
   if (!schema?.groups?.length) return null;
   const total = schema.groups.reduce((sum, group) => sum + group.params.length, 0);
 
@@ -146,7 +153,7 @@ export function ParamsFields({recipeId, overrides, onChange}) {
 
   return html`<div class="params-box">
     <div class="params-head"><div><span class="field-label">训练参数</span><small>问号可查看默认值和取值范围。双输入框左侧为下限，右侧为上限。改动后需用相同设置通过短试跑。</small></div><span class="params-count">${Object.keys(overrides || {}).length} / ${total} 项已修改</span></div>
-    <div class="param-groups">${schema.groups.map(group => html`<details class="param-group" open=${true} key=${group.id}><summary><span>${group.title}</span><small>${group.params.length} 项</small></summary><div class="param-grid">${group.params.map(param => html`<div class="advanced-field param-field">
+    <div class="param-groups">${schema.groups.map(group => html`<details class="param-group" open=${!motion||group.id==='timing'||group.id==='rewards'} key=${group.id}><summary><span>${group.title}</span><small>${group.params.length} 项</small></summary><div class="param-grid">${group.params.map(param => html`<div class="advanced-field param-field">
       <span><label for=${param.key}>${param.label}</label>
         <button type="button" class="param-help" aria-label=${param.label + '默认值与范围'}
           aria-describedby=${'tip-' + param.key} title=${'showPopover' in HTMLElement.prototype ? undefined : parameterInfo(param)}

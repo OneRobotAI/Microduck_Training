@@ -993,7 +993,7 @@ main { flex: 1; width: 100%; min-width: 0; padding: 24px; margin: 0 auto; }
 .teach-input,.teach-output,.teach-empty{padding:22px;min-width:0}
 .teach-input{display:grid;gap:14px}
 .teach-input label{display:grid;gap:8px;font-weight:600}
-.teach-input textarea,.teach-input select,.teach-example,.teach-part{font:inherit;color:inherit;background:var(--page);border:1px solid var(--line);border-radius:10px;padding:12px;width:100%;text-align:left;line-height:1.6}
+.teach-input input,.teach-input textarea,.teach-input select,.teach-example,.teach-part{font:inherit;color:inherit;background:var(--page);border:1px solid var(--line);border-radius:10px;padding:12px;width:100%;text-align:left;line-height:1.6}
 .teach-input textarea{resize:vertical;font-weight:400}
 .teach-tools,.teach-controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .teach-controls{margin:14px 0 20px;font-variant-numeric:tabular-nums}

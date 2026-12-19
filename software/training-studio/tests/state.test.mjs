@@ -269,3 +269,26 @@ test('left and right kick share a source but select independent tasks',()=>{
   assert.deepEqual(group.variants.map(v=>v.recipe),recipes);
   assert.deepEqual(group.variants.map(v=>v.task),recipes.map(r=>r.task_id));
 });
+
+test('motion training drafts keep the exact trajectory and mechanical version',()=>{
+  const motion={id:'clip',title:'点头'};
+  const run={recipe_id:'hd1910-flat',motion,robot_id:'custom',kind:'smoke',status:'completed',config:defaults};
+  const draft=state.runDraft(run);
+  assert.equal(draft.motion.id,'clip');
+  assert.equal(draft.robot_id,'custom');
+  assert.equal(draft.kind,'train');
+  assert.equal(state.recipeTitle(run,[{id:'hd1910-flat',title:'平地行走'}]),'HD1910 动作跟踪');
+});
+
+test('exploration drafts stay bound to their goal',()=>{
+  const motion={id:'goal-id',goal:'invert',hold:.5};
+  const run={motion,recipe_id:'hd1910-flat',status:'completed',kind:'smoke',config:defaults};
+  assert.equal(state.recipeTitle(run),'HD1910 自主探索');
+  assert.equal(state.runDraft(run).motion.id,motion.id);
+});
+
+test('exploration timing follows the 50 Hz control interval',()=>{
+  const schema={groups:[{params:[{type:'number',key:'goal.hold',min:.2,max:3,default:.5}]}]};
+  assert.ok(state.normalizeOverrides(schema,{'goal.hold':.51}).errors['goal.hold']);
+  assert.deepEqual(state.normalizeOverrides(schema,{'goal.hold':.32}).overrides,{'goal.hold':.32});
+});
