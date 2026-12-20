@@ -1005,3 +1005,9 @@ main { flex: 1; width: 100%; min-width: 0; padding: 24px; margin: 0 auto; }
 .teach-empty{min-height:400px;display:grid;align-content:center;justify-items:center;gap:15px;text-align:center}
 .teach-input [role=alert]{color:#ffba80}
 @media(max-width:930px){.teach-grid{grid-template-columns:1fr}}
+
+.ssh-grid{display:grid;grid-template-columns:minmax(300px,2fr) minmax(360px,3fr);gap:18px;align-items:start}
+.ssh-form{display:grid;gap:14px}
+.ssh-grid pre{overflow:auto;padding:16px;line-height:1.8;background:var(--page);border-radius:12px;white-space:pre-wrap;overflow-wrap:anywhere}
+@media(max-width:930px){.ssh-grid{grid-template-columns:1fr}}
+@media(max-width:760px){.tabbar{display:flex;overflow-x:auto}.tabbar button{flex:1 0 76px}}

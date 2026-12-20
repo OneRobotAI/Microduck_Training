@@ -23,15 +23,18 @@ def main():
     parser.add_argument("--state-dir", type=Path, default=HERE / "state")
     parser.add_argument("--training-root", type=Path, default=HERE.parent / "training")
     parser.add_argument("--token", default=os.environ.get("STUDIO_ACCESS_TOKEN"), help="非回环监听必填；API 使用 X-Studio-Token")
+    parser.add_argument("--ssh-worker", action="store_true", help="SSH 远端训练服务，仅监听回环地址，必须设置令牌")
     parser.add_argument("--open", action="store_true", help="在浏览器中打开界面")
     args = parser.parse_args()
     if not 0 <= args.port <= 65535:
         parser.error("端口必须在 0–65535 之间")
+    if args.ssh_worker and (args.host != "127.0.0.1" or not args.token):
+        parser.error("SSH 远端服务必须监听 127.0.0.1 并设置 STUDIO_ACCESS_TOKEN")
     service = None
     server = None
     try:
         service = StudioService(args.state_dir, args.training_root, demo=args.demo)
-        server = create_server(service, args.host, args.port, token=args.token)
+        server = create_server(service, args.host, args.port, token=args.token, ssh_worker=args.ssh_worker)
         service.catalog.start()
         url_host = "127.0.0.1" if args.host == "0.0.0.0" else args.host
         url = f"http://{url_host}:{server.server_address[1]}"

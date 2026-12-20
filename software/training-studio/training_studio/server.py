@@ -1,5 +1,7 @@
 """Loopback-first HTTP API, with explicit host/origin and file containment."""
 import hmac
+import tempfile
+import shutil
 import ipaddress
 import json
 import mimetypes
@@ -12,7 +14,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from .config import StudioError
-from . import robots, choreography, language, exploration
+from . import remote, worker_package, robots, choreography, language, exploration
 
 
 _robot_lock = threading.Lock()
@@ -90,9 +92,18 @@ def is_loopback(host):
 class StudioHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
+    tunnel = None
+
+    def server_close(self):
+        if self.tunnel:
+            self.tunnel.disconnect(closing=True)
+        super().server_close()
 
 
-def create_server(service, host="127.0.0.1", port=8093, *, web_root=None, shared_root=None, token=None):
+def create_server(service, host="127.0.0.1", port=8093, *, web_root=None, shared_root=None, token=None, ssh_worker=False):
+    if ssh_worker and (host != "127.0.0.1" or not token):
+        raise StudioError("远端运行模式需要回环地址和访问令牌",403)
+    controller = is_loopback(host) and not ssh_worker
     if not is_loopback(host) and not token:
         raise StudioError("非回环监听必须配置访问令牌（--token 或 STUDIO_ACCESS_TOKEN）。", 403)
     here = Path(__file__).resolve().parent.parent
@@ -228,6 +239,32 @@ def create_server(service, host="127.0.0.1", port=8093, *, web_root=None, shared
             api = path.startswith("/api/")
             self._check_request(api)
             method = self.command
+            if path == "/ssh-ready" and ssh_worker and method == "GET":
+                data = b"microduck-ssh-worker-v1"
+                self._headers(200, "text/plain", len(data))
+                return self.wfile.write(data)
+            if path.startswith("/api/ssh/"):
+                if not controller or not is_loopback(self.client_address[0]):
+                    raise StudioError("请在本地 Studio 管理 SSH",403)
+                if path == "/api/ssh/status" and method == "GET":
+                    return self._json(200, self.server.tunnel.status())
+                if method != "POST" or not self.headers.get("Origin"):
+                    raise StudioError("仅允许从本机训练台操作 SSH",403)
+                config = self._payload()
+                if path == "/api/ssh/deploy":
+                    return self._json(200, self.server.tunnel.deploy(config, service.training_root))
+                if path == "/api/ssh/connect":
+                    return self._json(200, self.server.tunnel.connect(config))
+                if path == "/api/ssh/disconnect":
+                    return self._json(200, self.server.tunnel.disconnect())
+                if path == "/api/ssh/package":
+                    with tempfile.TemporaryFile() as f:
+                        worker_package.build(service.training_root, f)
+                        self._headers(200, "application/zip", f.tell(), {
+                            "Content-Disposition": 'attachment; filename="microduck-remote.zip"'})
+                        f.seek(0)
+                        return shutil.copyfileobj(f, self.wfile)
+                raise StudioError("未找到 SSH 操作",404)
             if method in ("GET", "HEAD"):
                 robot = re.fullmatch(r"/api/robot/(?:([0-9a-f]{32})/)?(info|urdf|mjcf|glb)", path)
                 if robot:
@@ -243,7 +280,7 @@ def create_server(service, host="127.0.0.1", port=8093, *, web_root=None, shared
                         self.wfile.write(data)
                     return
                 if path == "/api/state":
-                    return self._json(200, service.state())
+                    return self._json(200, dict(service.state(), ssh_worker=ssh_worker, ssh_controller=controller))
                 if path == "/api/environment":
                     return self._json(200, service.refresh_environment())
                 if path == "/api/resources":
@@ -339,4 +376,7 @@ def create_server(service, host="127.0.0.1", port=8093, *, web_root=None, shared
         do_POST = _handle
         do_OPTIONS = _handle
 
-    return StudioHTTPServer((host, port), Handler)
+    server = StudioHTTPServer((host, port), Handler)
+    if controller:
+        server.tunnel = remote.Tunnel()
+    return server
