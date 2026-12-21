@@ -172,7 +172,7 @@ export function Teach({state,onNew}){
       <h2>${plan.goal==='invert'?'倒立并恢复站立':'倒地后起身'}</h2>
       <p>${plan.prompt}</p>
       ${plan.segments.map((part,i)=>html`<div class="teach-part"><span>阶段 ${i+1}</span><span><b>${part.title}</b><br/>${part.note}</span></div>`)}
-      <p class="goal-warning">这是训练目标，尚未验证能否完成。头颈承载能力未知，请勿在真机尝试。训练后评估检查点可查看实际回放。</p>
+      <p class="goal-warning">训练前评估 · ${state.goal_preflight?.[plan.goal]?.[61]?.verdict||'仅限仿真'}<br/>${state.goal_preflight?.[plan.goal]?.[61]?.mechanics}</p>
       <button class="btn primary full" disabled=${busy||state.mode!=='real'||!state.environment?.ready} onClick=${()=>onNew({motion:plan.motion,recipe_id:'hd1910-flat',kind:'smoke'})}>配置探索训练 →</button>
     </section>`:plan?html`<${Stage} key=${history.length+plan.prompt+JSON.stringify(plan.spec)} plan=${plan}/>`:html`<section class="panel teach-empty"><img src="/duck.svg" width="108" alt=""/><h2>${mode==="explore"?"让鸭子自己探索起身": "试试让鸭子跳一段舞"}</h2><p>${mode==="explore"?"选择左侧目标，查看各阶段的成功条件。":"可以描述舞步，也可以试试「倒立后恢复站立」。"}</p></section>`}
     </div></div>`;

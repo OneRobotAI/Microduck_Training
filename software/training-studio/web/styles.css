@@ -1011,3 +1011,9 @@ main { flex: 1; width: 100%; min-width: 0; padding: 24px; margin: 0 auto; }
 .ssh-grid pre{overflow:auto;padding:16px;line-height:1.8;background:var(--page);border-radius:12px;white-space:pre-wrap;overflow-wrap:anywhere}
 @media(max-width:930px){.ssh-grid{grid-template-columns:1fr}}
 @media(max-width:760px){.tabbar{display:flex;overflow-x:auto}.tabbar button{flex:1 0 76px}}
+.hardware-check {border-top:1px solid var(--line)}
+.hardware-report {padding:4px 24px 20px;font-size:14px;line-height:1.6}
+.hardware-row {display:grid;grid-template-columns:6em 5em 1fr;gap:8px;padding:10px 0;border-bottom:1px solid var(--line)}
+.hardware-report .notice {margin:14px 0}
+.hardware-report .text-button {margin-left:14px}
+@media(max-width:640px){.hardware-row{grid-template-columns:1fr auto}.hardware-row span:last-child{grid-column:1/-1}.hardware-report{padding:8px 16px 16px}}

@@ -31,3 +31,28 @@ def select_goal(payload):
     segments.append(dict(title="站稳 1 秒", note="双脚接触地面，头部离地，身体直立并保持低速。"))
     return dict(goal=goal, version=1, robot_id=None, segments=segments,
                 spec=dict(duration=10, hold=hold if goal=="invert" else 0, stand=1))
+
+
+def input_dim(requested, parent=None):
+    inherited = parent["motion"].get("input_dim", 50) if parent else 61
+    dim = inherited if requested is None else requested
+    if type(dim) is not int or dim not in (50, 61) or (parent and dim != inherited):
+        raise StudioError("自主探索仅支持 61 或 50 维，续训不能切换输入布局")
+    return dim
+
+
+def preflight(goal, dim):
+    """Design review only. No claim about hardware or learned behavior."""
+    if goal not in ("invert", "recover"):
+        raise StudioError("未知自主探索目标")
+    dim = input_dim(dim)
+    invert = goal == "invert"
+    return dict(input_dim=dim, output_dim=14, deployable=False,
+                verdict=("高风险 · 仅限仿真" if invert else
+                         "仅限仿真 · 输入不兼容" if dim == 50 else "可进入适配验证 · 暂不可上机"),
+                interface=("61 维输入、14 维输出，按 HD1910 布局设计。13 维指令固定为空闲值，仅面向静止指令。"
+                           if dim == 61 else "50 维输入、14 维输出。依赖两个仿真阶段进度，现有控制器不能直接提供。"),
+                mechanics=("倒立时头颈承重，尚无结构强度、冲击和舵机负载验证。建议改为不以头部支撑的动作。"
+                           if invert else "需分别验证俯卧和仰卧起身的冲击、关节负载、站稳与异常停止。"),
+                next_step=("先在仿真中检查动作和关节限幅。需要适配 HD1910 时请选择 61 维重新训练。"
+                           if dim == 50 else "先短试跑，训练后核对实际模型、动作范围和回放。仍需独立真机验收。"))

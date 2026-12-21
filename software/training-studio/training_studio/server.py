@@ -337,6 +337,9 @@ def create_server(service, host="127.0.0.1", port=8093, *, web_root=None, shared
                     return self._json(200, {"started": service.catalog.refresh()})
                 if path == "/api/runs/delete":
                     return self._json(200, service.delete_runs(payload))
+                match = re.fullmatch(r"/api/runs/([a-f0-9]{12})/hardware-check", path)
+                if match:
+                    return self._json(200, service.hardware_check(match[1], payload))
                 match = re.fullmatch(r"/api/runs/([a-f0-9]{12})/checkpoint/delete", path)
                 if match:
                     return self._json(200, service.delete_checkpoint(match[1], payload))

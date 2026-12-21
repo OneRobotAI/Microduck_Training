@@ -18,6 +18,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote
 
+from . import exploration
+
 from .commands import ANSI, EXPERIMENT, build_train_argv, experiment_for, parse_metric, train_overrides
 from .config import (RECIPES, RECIPE_BY_ID, StudioError, recipe_config, schema_for,
                      skill_command_contract, validate_overrides, validate_profile, validate_skill)
@@ -170,7 +172,9 @@ class StudioService:
 
     def state(self):
         with self._condition:
-            return {"mode": self.mode, "environment": self.environment(), "recipes": copy.deepcopy([
+            return {"mode": self.mode, "environment": self.environment(),
+                    "goal_preflight": {goal: {str(d): exploration.preflight(goal, d) for d in (61, 50)}
+                                       for goal in ("invert", "recover")}, "recipes": copy.deepcopy([
                         r for r in RECIPES if self._adapter_ready(r["task_id"])
                     ]),
                     **self.catalog.state(), "robots": robots.inventory(self),
@@ -399,10 +403,11 @@ class StudioService:
         return clip
 
     def create_run(self, payload, *, parent=None, checkpoint=None):
-        if not isinstance(payload, dict) or set(payload) - {"name", "recipe_id", "kind", "config", "profile", "skill", "overrides", "robot_id", "motion_id"}:
+        if not isinstance(payload, dict) or set(payload) - {"name", "recipe_id", "kind", "config", "profile", "skill", "overrides", "robot_id", "motion_id", "input_dim"}:
             raise StudioError("任务请求包含未知字段或格式无效")
         motion_id = parent.get("motion", {}).get("id") if parent else payload.get("motion_id")
         robot_id = parent.get("robot_id") if parent else payload.get("robot_id")
+        dim = None
         robot = None
         recipe_id = payload.get("recipe_id", "hd1910-flat")
         if robot_id is not None:
@@ -434,16 +439,20 @@ class StudioService:
                 clip = self._motion(motion_id, robot_id)
                 overrides = validate_overrides(payload.get("overrides"), clip.get("goal","tracking"))
                 if clip.get("goal"):
+                    dim = exploration.input_dim(payload.get("input_dim"), parent)
                     timing = {k:overrides.get("goal."+k,v) for k,v in clip["spec"].items()}
                     if timing["duration"] <= timing["stand"] + timing["hold"]:
                         raise StudioError("每次尝试时长必须大于倒立与站稳时长之和")
                 if config["num_envs"] % overrides.get("agent.algorithm.num_mini_batches",4):
                     raise StudioError("并行环境数需能被 PPO 小批次数整除")
+            if "input_dim" in payload and dim is None:
+                raise StudioError("只有自主探索可选择输入布局")
             family = smoke_family(recipe_id, self.mode, config, profile, skill, overrides)
-            if kind == "train" and not any(r.get("motion", {}).get("id") == motion_id and r.get("robot_id") == robot_id and r["kind"] == "smoke" and r["status"] == "completed" and
+            if kind == "train" and not any(r.get("motion", {}).get("id") == motion_id and
+                                            (dim is None or r["motion"].get("input_dim", 50) == dim) and r.get("robot_id") == robot_id and r["kind"] == "smoke" and r["status"] == "completed" and
                                             json.dumps(smoke_family(r["recipe_id"], r["mode"], r["config"], r.get("profile"), r.get("skill"), r.get("overrides")), sort_keys=True) == json.dumps(family, sort_keys=True)
                                             for r in self._runs.values()):
-                raise StudioError("请先用同一配方、动作目标、随机种子、学习率和鸭子档案完成 64 环境、5 轮短试跑。", 409)
+                raise StudioError("请先用同一输入布局、配方、动作目标、随机种子、学习率和鸭子档案完成 64 环境、5 轮短试跑。", 409)
             run_id = uuid.uuid4().hex[:12]
             # RSL-RL resumes at the saved zero-based index, reusing that index.
             start_iteration = 0
@@ -464,6 +473,7 @@ class StudioService:
                 label = "自主探索" if clip.get("goal") else "动作跟踪"
                 run.update(motion=self.remember_motion(clip), simulation_only=True, recipe_title="HD1910 "+label)
                 if clip.get("goal"):
+                    run["motion"]["input_dim"] = dim
                     run["goal_settings"] = timing
                     start = f"从站姿倒立 → 保持 {timing['hold']:g} 秒" if clip["goal"] == "invert" else "从倒地姿态起身"
                     run["motion"]["title"] = f"{start} → 站稳 {timing['stand']:g} 秒"
@@ -903,6 +913,22 @@ class StudioService:
                 raise StudioError("未找到产物", 404)
             return path
 
+    def hardware_check(self, run_id, payload):
+        from . import hardware_check
+        with self._condition:
+            run = self._get(run_id)
+            if (self.mode != "real" or run["mode"] != "real" or run["status"] not in TERMINAL
+                    or (run.get("motion") or {}).get("goal") not in ("invert", "recover")):
+                raise StudioError("请先结束真实环境中的自主探索训练", 409)
+            checkpoint = copy.deepcopy(self._checkpoint(run, payload))
+            snapshot = {"id": run_id, "motion": copy.deepcopy(run["motion"])}
+        path = Path(checkpoint["engine_path"])
+        digest = self._sha256(path)
+        dimensions = hardware_check.inspect_actor(self.training_root, path)
+        if digest != self._sha256(path):
+            raise StudioError("检查点已变化，请重新检查", 409)
+        return hardware_check.report(snapshot, checkpoint, dimensions, digest)
+
     def operate(self, run_id, kind, payload):
         if kind not in {"evaluate", "export"}:
             raise StudioError("未知操作")
@@ -934,7 +960,7 @@ class StudioService:
             if run.get("goal_settings"):
                 original = json.loads(path.read_text())
                 path = path.with_name("effective-goal.json")
-                effective = dict(original, spec=run["goal_settings"])
+                effective = dict(original, spec=run["goal_settings"], input_dim=run["motion"].get("input_dim", 50))
                 for segment, title in zip(effective["segments"], run["motion"]["title"].split(" → ")):
                     segment["title"] = title
                 atomic_json(path, effective)
@@ -1049,7 +1075,7 @@ class StudioService:
                     if run.get("motion"):
                         provenance.update(simulation_only=True, motion=run["motion"], robot=run.get("robot"),
                                           goal_settings=run.get("goal_settings"),
-                                          tracking=("Exploration: inversion and standing hold fractions, simulation only"
+                                          tracking=(("HD1910 idle commands, 61 inputs, simulation only" if run["motion"].get("input_dim")==61 else "Exploration: inversion and standing hold fractions, simulation only")
                                                     if run["motion"].get("goal") else
                                                     "14 joint angles in radians, current and +0.10s at end of observation"))
                     elif run.get("robot_id"):
@@ -1088,7 +1114,12 @@ class StudioService:
                 relative = f"exports/{suffix}/{'demo-records' if self.mode == 'demo' else 'policy-bundle'}.zip"
                 evidence = [item for item in run["artifacts"] if item.startswith(f"evaluations/{suffix}/")]
                 provenance["evaluation_evidence"] = ["evaluation/" + Path(item).name for item in evidence]
+                check = None
+                if self.mode == "real" and (run.get("motion") or {}).get("goal") in ("invert", "recover"):
+                    check = self.hardware_check(run_id, {"checkpoint_id": checkpoint["id"]})
                 with zipfile.ZipFile(folder / relative, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+                    if check:
+                        archive.writestr("hardware-check.json", json.dumps(check, ensure_ascii=False, indent=2))
                     archive.writestr("provenance.json", json.dumps(provenance, ensure_ascii=False, indent=2))
                     if run.get("motion"):
                         archive.write(folder / ("effective-goal.json" if run.get("goal_settings") else "motion.json"), "motion.json")

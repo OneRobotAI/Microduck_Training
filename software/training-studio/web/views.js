@@ -219,6 +219,48 @@ function CheckpointRecommendation({run,best,selected,onPick}) {
   </div>`;
 }
 
+function SensorTrial({trial,invert}) {
+  if(!trial)return html`<div class="notice compact">点击「评估回放」将运行原策略和传感器估算两次仿真，视频显示原策略。</div>`;
+  return html`<div class="hardware-report">
+    <strong>传感器估算对照 · ${trial.success?'仿真达标':'仿真未达标'} · ${trial.steps} 帧</strong>
+    <div>${invert?'倒立 '+trial.inverted_seconds+' 秒 · ':''}站稳 ${trial.standing_seconds} 秒</div>
+    <div>阶段偏差 ${trial.phase_mismatch_frames} 帧 · 提前达标 ${trial.false_ready_frames} 帧 · 关节目标限幅 ${trial.limited_targets} 次</div>
+    ${trial.stop&&html`<div role="alert">${trial.stop}</div>`}
+    <small>仅用角速度和重力方向估算阶段，按仿真接触和姿态独立评分。回放视频显示原策略。</small>
+  </div>`;
+}
+
+function HardwareCheck({run,cp,disabled}) {
+  const [report,setReport]=useState(null),[pending,setPending]=useState(false),[error,setError]=useState('');
+  async function check(){
+    setPending(true);setError('');setReport(null);
+    try{
+      setReport(await request('/api/runs/'+run.id+'/hardware-check',{method:'POST',body:{checkpoint_id:cp.id}}));
+    }catch(e){setError(e.message);}finally{setPending(false);}
+  }
+  function save(){
+    const url=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}));
+    const a=document.createElement('a');a.href=url;a.download=run.id+'-'+cp.id+'-hardware-check.json';a.click();
+    setTimeout(()=>URL.revokeObjectURL(url),30000);
+  }
+  return html`<div class="hardware-check">
+    <div class="checkpoint-actions"><span class="muted small-copy">HD1910 · 第 ${cp.iteration} 轮 · 仅限仿真</span>
+      <div><button class="btn small" disabled=${disabled||pending} onClick=${check}>${pending?'读取检查点…':'真机适配检查'}</button>
+      <button class="btn small" disabled title="缺少自主探索控制接口及受控真机验证">导出真机部署包</button></div>
+    </div>
+    ${error&&html`<p class="notice red" role="alert">${error}</p>`}
+    ${run.motion.input_dim===61?html`<div class="notice compact">61 维策略直接使用 HD1910 观测布局，13 维指令为空闲值。当前仅供仿真验证。</div>`:html`<${SensorTrial} trial=${cp.evaluation_summary?.sensor_bridge} invert=${run.motion.goal==='invert'}/>`}
+    ${report&&html`<section class="hardware-report" aria-live="polite">
+      <strong>暂不可部署 · ${cp.name}</strong>
+      ${report.checks.map(item=>html`<div class="hardware-row"><b>${item.label}</b>
+        <span>${item.passed===null?'待验证':item.passed?'通过':'未通过'}</span><span>${item.detail}</span></div>`)}
+      <div class="notice amber compact">${report.reason}</div>
+      <button class="btn small" onClick=${save}>下载检查报告</button>
+      <button class="text-button" onClick=${()=>setReport(null)}>收起报告</button>
+    </section>`}
+  </div>`;
+}
+
 export function RunView({state,run,initialCheckpoint,onNew,onAction,busy,onSelect,onCompare}) {
   const [metric,setMetric]=useState('reward'),[checkpointId,setCheckpointId]=useState(null),[view,setView]=useState('auto'),[follow,setFollow]=useState(true),log=useRef(null);
   useEffect(()=>{setCheckpointId(initialCheckpoint);setView('auto');},[run.id,initialCheckpoint]);
@@ -241,9 +283,9 @@ export function RunView({state,run,initialCheckpoint,onNew,onAction,busy,onSelec
     onStart=${n=>{setResumeFrom(null);onAction(run.id,'resume',{checkpoint_id:resumeFrom.cp.id,additional_iterations:n});}}/>`}
     <div class="page-heading run-heading"><div><h1>${run.name}</h1><div class="heading-meta"><${Status} run=${run}/><span>${recipeTitle(run,state.recipes)}</span><span class="separator">·</span><span>${dateText(run.created_at)}</span></div></div><div class="heading-actions"><button class="btn" onClick=${()=>onCompare(run)} disabled=${run.kind==='smoke'}><${Icon} name="compare"/>比较实验</button><button class="btn primary" onClick=${()=>onNew(runDraft(run))}><${Icon} name="plus"/>新建训练</button></div></div>
     ${run.kind==='smoke'&&html`<div class="notice smoke-note"><${Icon} name="info"/><span>这是 <b>5 轮环境短试跑</b>，用于检查训练链路。完成后，可以使用相同配方和动作目标开始正式训练。</span>${run.status==='completed'&&html`<button class="text-button" onClick=${()=>onNew(runDraft(run))}>开始正式训练 →</button>`}</div>`}
-    ${run.motion?.goal&&html`<div class="notice"><span><b>自主探索 · 仅仿真 · 每次尝试 ${run.goal_settings?.duration??run.motion.duration} 秒</b><br/>${run.motion.goal==='invert'?'倒立保持 '+(run.goal_settings?.hold??run.motion.hold)+' 秒':'倒地起身'} → 站稳 ${run.goal_settings?.stand??1} 秒
+    ${run.motion?.goal&&html`<div class="notice"><span><b>自主探索 · ${run.motion.input_dim??50} 维 · 仅仿真 · 每次尝试 ${run.goal_settings?.duration??run.motion.duration} 秒</b><br/>${run.motion.goal==='invert'?'倒立保持 '+(run.goal_settings?.hold??run.motion.hold)+' 秒':'倒地起身'} → 站稳 ${run.goal_settings?.stand??1} 秒
       ${cp?.evaluation_summary?.exploration&&html`<br/>本次评估 · ${cp.evaluation_summary.success?'达成目标':'未达成目标'} · ${run.motion.goal==='invert'?'倒立 '+cp.evaluation_summary.inverted_seconds+' / '+(run.goal_settings?.hold??run.motion.hold)+' 秒 · ':''}站稳 ${cp.evaluation_summary.standing_seconds} / ${run.goal_settings?.stand??1} 秒`}
-      <br/>未验证头颈承载能力，不可用于真机。</span></div>`}
+      <br/>${run.motion.goal==="invert"?"头颈承载能力未验证。":"起身冲击和关节负载未验证。"}不可用于真机。</span></div>`}
     ${run.motion&&!run.motion.goal&&html`<div class="notice"><span><b>仿真动作跟踪 · ${run.motion.duration} 秒 · ${run.motion.bpm} BPM</b><br/>${run.motion.title}
       ${cp?.evaluation_summary&&html`<br/>连续跟踪 ${cp.evaluation_summary.continuous_seconds} 秒 · 关节平均绝对误差 ${cp.evaluation_summary.joint_mae_deg==null?'暂无数据':cp.evaluation_summary.joint_mae_deg+'°'} · ${cp.evaluation_summary.steps===cp.evaluation_summary.requested_steps?'已跑满时长':'提前终止'}`}
       <br/>策略依赖目标轨迹，仅用于仿真。跑满时长不代表已学会动作。</span></div>`}
@@ -260,7 +302,7 @@ export function RunView({state,run,initialCheckpoint,onNew,onAction,busy,onSelec
     <section class="panel curve-panel"><div class="panel-head"><div><h2>练习的轨迹</h2><span class="muted small-copy">${run.mode==='demo'?'演示指标 · 不代表训练结果':'由训练日志记录'}</span></div><select aria-label="选择训练曲线" value=${metric} onChange=${e=>setMetric(e.target.value)}><option value="reward">平均奖励</option><option value="episode_length">回合长度</option><option value="fps">采样速度</option></select></div><${Chart} series=${[{name:run.name,metrics:run.metrics||[]}]} metric=${metric}/><div class="chart-footer"><span><i class="legend-dot"/>${run.name}</span><span>横轴：训练轮数</span></div></section>
     <section class="panel checkpoint-panel"><div class="panel-head"><div><h2>保存的检查点 <span class="count">${checkpoints.length}</span></h2><span class="muted small-copy">每一个检查点，都是可以回看的练习记录</span></div>${cp&&html`<${Badge}>当前选择：第 ${cp.iteration} 轮<//>`}</div>${checkpoints.length?html`<${CheckpointRecommendation} run=${run} best=${best} selected=${cp?.id===best?.checkpoint.id}
       onPick=${()=>{selectCheckpoint(best.checkpoint);pickRef.current?.scrollIntoView({block:'nearest',inline:'center'});}}/>
-      <div class="checkpoint-list">${checkpoints.map(c=>html`<button key=${c.id} ref=${c===best?.checkpoint?pickRef:null} class=${'checkpoint '+(c.id===cp?.id?'chosen':'')} aria-pressed=${c.id===cp?.id} onClick=${()=>selectCheckpoint(c)}>${c===best?.checkpoint?html`<span class="pick-star">★ 推荐</span>`:html`<${Icon} name="box" size=${19}/>`}<b>第 ${formatNumber(c.iteration,0)} 轮</b><small>${c.demo?'演示记录':c.name}</small>${c.video_url&&html`<span class="checkpoint-eval"><${Icon} name="play" size=${11}/>有回放</span>`}</button>`)}</div><div class="checkpoint-actions"><span class="muted small-copy">${cp?.name}</span><div><button class="btn small" disabled=${!actions.evaluate||!!busy} onClick=${()=>act('evaluate')}><${Icon} name="play" size=${14}/>${busyOperation&&operation.kind==='evaluate'?'正在评估…':'评估回放'}</button><button class="btn small" disabled=${!actions.export||!!busy} onClick=${()=>act('export')}><${Icon} name="box" size=${14}/>${run.mode==='demo'?'导出演示记录':run.simulation_only?'导出仿真包':'导出模型包'}</button>${cp?.export_url&&html`<button class="btn primary small" onClick=${()=>download(cp.export_url).catch(e=>onAction(null,'error',{message:e.message}))}><${Icon} name="download" size=${14}/>下载${run.mode==='demo'?'记录':run.simulation_only?'仿真包':'模型包'}</button>`}</div></div>`:html`<div class="empty-inline"><${Icon} name="box"/><span>检查点保存后，会出现在这里。</span></div>`}${operation&&html`<div class=${'operation-strip '+(operation.status==='failed'?'error':'')} aria-live="polite">${operation.status==='running'?html`<span class="spinner"/>`:html`<${Icon} name=${operation.status==='failed'?'alert':'check'} size=${15}/>`}${operation.kind==='evaluate'?'检查点评估':'成果导出'} · ${operation.status==='running'?'正在处理，请稍候':operation.status==='completed'?'已完成':operation.error||'处理失败'}</div>`}</section>
+      <div class="checkpoint-list">${checkpoints.map(c=>html`<button key=${c.id} ref=${c===best?.checkpoint?pickRef:null} class=${'checkpoint '+(c.id===cp?.id?'chosen':'')} aria-pressed=${c.id===cp?.id} onClick=${()=>selectCheckpoint(c)}>${c===best?.checkpoint?html`<span class="pick-star">★ 推荐</span>`:html`<${Icon} name="box" size=${19}/>`}<b>第 ${formatNumber(c.iteration,0)} 轮</b><small>${c.demo?'演示记录':c.name}</small>${c.video_url&&html`<span class="checkpoint-eval"><${Icon} name="play" size=${11}/>有回放</span>`}</button>`)}</div><div class="checkpoint-actions"><span class="muted small-copy">${cp?.name}</span><div><button class="btn small" disabled=${!actions.evaluate||!!busy} onClick=${()=>act('evaluate')}><${Icon} name="play" size=${14}/>${busyOperation&&operation.kind==='evaluate'?'正在评估…':'评估回放'}</button><button class="btn small" disabled=${!actions.export||!!busy} onClick=${()=>act('export')}><${Icon} name="box" size=${14}/>${run.mode==='demo'?'导出演示记录':run.simulation_only?'导出仿真包':'导出模型包'}</button>${cp?.export_url&&html`<button class="btn primary small" onClick=${()=>download(cp.export_url).catch(e=>onAction(null,'error',{message:e.message}))}><${Icon} name="download" size=${14}/>下载${run.mode==='demo'?'记录':run.simulation_only?'仿真包':'模型包'}</button>`}</div></div>${run.mode==='real'&&run.motion?.goal&&cp&&html`<${HardwareCheck} key=${JSON.stringify([run.id,cp.id,cp.evaluation_summary])} run=${run} cp=${cp} disabled=${!!busy||!actions.export}/>`}`:html`<div class="empty-inline"><${Icon} name="box"/><span>检查点保存后，会出现在这里。</span></div>`}${operation&&html`<div class=${'operation-strip '+(operation.status==='failed'?'error':'')} aria-live="polite">${operation.status==='running'?html`<span class="spinner"/>`:html`<${Icon} name=${operation.status==='failed'?'alert':'check'} size=${15}/>`}${operation.kind==='evaluate'?'检查点评估':'成果导出'} · ${operation.status==='running'?'正在处理，请稍候':operation.status==='completed'?'已完成':operation.error||'处理失败'}</div>`}</section>
     <details class="panel log-panel"><summary><span><${Icon} name="file"/>训练日志 <span class="count">${run.logs?.length||0}</span></span><${Icon} name="down"/></summary><div class="log-toolbar"><span>原始输出 · 最近记录</span><label><input type="checkbox" checked=${follow} onChange=${e=>setFollow(e.target.checked)}/>跟随日志</label></div><pre ref=${log}>${(run.logs||[]).map(l=>typeof l==='string'?l:JSON.stringify(l)).join(String.fromCharCode(10))||'等待进程输出…'}</pre></details>
   </div>`;
 }

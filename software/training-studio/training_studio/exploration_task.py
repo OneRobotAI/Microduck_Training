@@ -49,7 +49,10 @@ def reward(env, invert_weight=1.5, hold_weight=3., rise_weight=2., balance_weigh
 
 
 def install(clip):
-    global HOLD, STAND, RECOVER, STEPS
+    global HOLD, STAND, RECOVER, STEPS, INPUT_DIM
+    INPUT_DIM = clip.get("input_dim", 50)
+    if INPUT_DIM not in (50, 61):
+        raise ValueError("未知策略输入布局")
     from mjlab.tasks.registry import load_env_cfg, load_rl_cfg, load_runner_cls, register_mjlab_task
     from official_task import check_special
     RECOVER = clip["goal"] == "recover"
@@ -72,7 +75,19 @@ def install(clip):
         else:
             cfg.events["set_roulade_state"].params.update(standing_prob=1.,midroll_prob=0.,
                                                           forward_vel_range=(0.,0.))
-        for group in cfg.observations.values():
+        for name, group in cfg.observations.items():
+            if name == "actor" and INPUT_DIM == 61:
+                from copy import deepcopy
+                from mjlab_microduck.tasks.mdp import zero_command_padding
+                group.terms = deepcopy(base.observations["actor"].terms)
+                if list(group.terms) != ["base_ang_vel", "projected_gravity", "joint_pos", "joint_vel",
+                                        "actions", "command", "head_command", "body_command"]:
+                    raise ValueError("HD1910 策略观测顺序发生变化")
+                for term, width in (("command", 3), ("head_command", 4), ("body_command", 6)):
+                    group.terms[term] = ObservationTermCfg(func=zero_command_padding, params={"dim": width})
+                continue
+            # The critic keeps phase information and resets the reward counters.
+
             for key in ("command","head_command","body_command"):
                 group.terms.pop(key,None)
             group.terms["phase"] = ObservationTermCfg(func=observation)

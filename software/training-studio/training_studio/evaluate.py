@@ -171,7 +171,11 @@ def main():
                                                   "azimuth_deg": cfg.viewer.azimuth},
                                note="Eight seeded complete-cycle attempts; success requires hold and return. Simulation only, not hardware validation.")
             elif exploring:
+                import exploration_bridge
+                raw_env.reset(seed=args.seed)
                 obs = env.get_observations()
+                if obs["actor"].shape[-1] != goal.INPUT_DIM:
+                    raise ValueError("自主探索观测维度不匹配")
                 best = torch.zeros(2, device=raw_env.device)
                 for step in range(args.steps):
                     obs, _, done, _ = env.step(policy(obs))
@@ -182,6 +186,9 @@ def main():
                                inverted_seconds=0 if goal.RECOVER else round(best[0].item()*raw_env.step_dt,3),
                                standing_seconds=round(best[1].item()*raw_env.step_dt,3),
                                steps=step+1, requested_steps=args.steps)
+                summary["input_dim"] = goal.INPUT_DIM
+                if goal.INPUT_DIM == 50:
+                    summary["sensor_bridge"] = exploration_bridge.rollout(env, raw_env, policy, goal, args.seed)
             elif tracking:
                 obs = env.get_observations()
                 samples = []
