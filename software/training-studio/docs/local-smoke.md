@@ -16,14 +16,14 @@
 
 双击本仓库 `software/training-studio/start-gpu.cmd`。真实训练在默认 WSL2 发行版内运行，浏览器在 Windows 打开。首次使用请检查以下条件。
 
-1. 在 PowerShell 运行 `wsl -l -v`。默认发行版应为可用的 WSL2 Linux，例如 Ubuntu。可按实际名称执行 `wsl --set-default Ubuntu`。在 WSL 中运行 `nvidia-smi -L` 和 `uv --version`，确保能识别 GPU 和 uv。
-2. 本仓库不含训练引擎。在 WSL 中准备可信的 HD1910 训练工程，默认位置为 `~/microduck-replica/software/training` 或本仓库的 `software/training`，需要包含 `uv.lock` 和 `src/mjlab_microduck/studio_train.py`。建议将引擎放在 Linux 文件系统。其他位置可在 WSL 中执行 `TRAINING_ROOT=/实际引擎路径 bash start-gpu.sh`。
-3. 首次启动缺少 .venv 时会执行 `uv sync --frozen --python 3.12`，需要联网和足够的磁盘空间。已有虚拟环境会保留。浏览器未自动打开时访问 <http://127.0.0.1:8094>。保留终端窗口，在「运行环境」确认 GPU 检测通过。
+1. 在 PowerShell 运行 `wsl -l -v`。默认发行版应为可用的 WSL2 Linux，例如 Ubuntu。可按实际名称执行 `wsl --set-default Ubuntu`。在 WSL 中运行 `nvidia-smi -L` 确认能识别 GPU。缺少 uv 时需安装 curl。
+2. 完整解压下载的仓库，保留 `software/training` 和 `software/training-studio` 两个目录。建议放在 WSL 的 Linux 文件系统。默认使用内置引擎，也可用 TRAINING_ROOT 指定旧引擎。
+3. 缺少 uv 时启动器会下载并执行 Astral 官方安装脚本，然后用 uv 同步 Python 3.12 和锁定依赖。首次启动需要联网和足够的磁盘空间。浏览器未自动打开时访问 <http://127.0.0.1:8094>。保留终端窗口，在「运行环境」确认 GPU 检测通过。
 4. 记录保存在启动脚本旁的 `.real-state`。换项目副本不会自动迁移历史数据。以前使用默认 `state` 或自定义路径时，请沿用原命令和原路径。不要将演示记录和真实记录合并。
 
 ## Windows 连接云端 GPU
 
-安装 Windows Python 3.12 与 OpenSSH 客户端，在 PowerShell 中先用 SSH 密钥登录并核对主机指纹。双击 `start-cloud.cmd`，浏览器会打开 <http://127.0.0.1:8093/#/remote>。本地控制台使用演示模式，无需 WSL 或本机 GPU。已部署的服务器直接选择「连接 SSH」。首次一键部署还需要本机有完整引擎源码，可将 Windows 环境变量 `TRAINING_ROOT` 指向该目录。服务器准备步骤见 [SSH 训练](../README.md#ssh-训练)。
+安装 Windows Python 3.12 与 OpenSSH 客户端，在 PowerShell 中先用 SSH 密钥登录并核对主机指纹。双击 `start-cloud.cmd`，浏览器会打开 <http://127.0.0.1:8093/#/remote>。本地控制台使用演示模式，无需 WSL 或本机 GPU。已部署的服务器直接选择「连接 SSH」。一键部署使用内置训练引擎。使用外部引擎时可将 Windows 环境变量 `TRAINING_ROOT` 指向该目录。服务器准备步骤见 [SSH 训练](../README.md#ssh-训练)。
 
 连接后打开远端训练台，确认顶部显示「SSH 远端」再开始正式训练。保留本地窗口以维持隧道。关闭隧道不会停止服务器计费。
 

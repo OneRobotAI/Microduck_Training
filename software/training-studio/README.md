@@ -22,7 +22,7 @@
 
 ## 重新打开本机 GPU 训练记录
 
-在 Linux 或 WSL 中运行 `bash software/training-studio/start-gpu.sh`（从仓库根目录执行），访问 [GPU 训练记录](http://127.0.0.1:8094/#/experiments)。脚本固定使用本目录下的 `.real-state`，优先使用 `TRAINING_ROOT` 指定的引擎，其次查找 `~/microduck-replica/software/training` 和相邻的 `../training`。
+在 Linux 或 WSL 中运行 `bash software/training-studio/start-gpu.sh`（从仓库根目录执行），访问 [GPU 训练记录](http://127.0.0.1:8094/#/experiments)。脚本固定使用本目录下的 `.real-state`，优先使用 `TRAINING_ROOT` 指定的引擎，其次查找内置的 `../training`，最后回退到 `~/microduck-replica/software/training`。
 
 演示脚本默认在 8093 启动，读取 `state`。如果以前另行指定过 `--state-dir`，请继续使用原来的目录和训练引擎。备份时同时保留记录目录和训练引擎中的检查点。
 
@@ -42,7 +42,7 @@
 
 进入「探索动作」→「预训练模型」，找到 Pollen Robotics V11 的「行走与倒地恢复」，点击「用 HD1910 训练」。先完成 64 环境、5 轮短试跑，再在同一配方中正式训练。选中检查点后可评估回放、导出并下载 `policy-studio.zip`。模型用途是行走，回放不保证出现倒地场景。实机安装前仍须验证关节、站姿和控制参数。
 
-训练台在独立子进程内复用外部训练引擎的 `Mjlab-VelStand-Rough-MicroDuck`，保留全身碰撞和恢复课程，换用 HD1910 M6 执行器。此配方从零训练，未复制 V11 的 Backlash 变体或加载 XL330 权重。缺少源任务时不显示新配方。配方使用独立奖励课程，仅开放基础进阶设置。「传统行走」可转到相近的 HD1910 平地行走配方。其他官方策略暂时只提供说明和来源。
+训练台在独立子进程内复用内置训练引擎的 `Mjlab-VelStand-Rough-MicroDuck`，保留全身碰撞和恢复课程，换用 HD1910 M6 执行器。此配方从零训练，未复制 V11 的 Backlash 变体或加载 XL330 权重。缺少源任务时不显示新配方。配方使用独立奖励课程，仅开放基础进阶设置。「传统行走」可转到相近的 HD1910 平地行走配方。其他官方策略暂时只提供说明和来源。
 
 ## 先在本机体验
 
@@ -59,7 +59,7 @@ Windows 也可以双击 `start-demo.cmd`；Linux/macOS 可执行 `sh start-demo.
 
 ## 实际训练
 
-在已准备好的 Linux NVIDIA GPU 电脑或 Windows WSL2 中，需另外准备兼容的 HD1910 训练工程和锁定依赖。真实模式检查 MuJoCo 图形后端、mjlab 1.3.0、CUDA 和 HD1910 任务注册；直接执行 run.py 只做检查。GPU 启动脚本会在缺少虚拟环境时安装锁定依赖。本机操作见 [本机短试跑](docs/local-smoke.md)。
+在已准备好的 Linux NVIDIA GPU 电脑或 Windows WSL2 中，可直接使用仓库内的 HD1910 训练工程和锁定依赖。真实模式检查 MuJoCo 图形后端、mjlab 1.3.0、CUDA 和 HD1910 任务注册；直接执行 run.py 只做检查。GPU 启动脚本会自动准备 uv 和内置引擎的锁定依赖。本机操作见 [本机短试跑](docs/local-smoke.md)。
 
 ```sh
 cd software/training
